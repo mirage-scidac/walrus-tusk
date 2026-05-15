@@ -18,12 +18,12 @@ dataset:
 model: {}
 
 training:
-  n_steps_input: 3
+  n_steps_input: 8
   n_steps_output: 1
   batch_size: 1
-  grad_acc_steps: 1
+  grad_acc_steps: 2
   learning_rate: 1.0e-4
-  max_epochs: 2
+  max_epochs: 150
   max_rollout_steps: 256
   # max_samples: 1
   val_frequency: 1000
@@ -31,7 +31,7 @@ training:
 
 runtime:
   distribution: local
-  num_workers: 0
+  num_workers: 6
   seed: 0
   wandb: false
 

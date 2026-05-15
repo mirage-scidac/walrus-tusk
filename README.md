@@ -1,6 +1,6 @@
 # Installation
 1. clone the walrus-tusk repo
-2. create a conda env `walrus-tusk` with python 3.11, the H.264 encoder, and notebook support:
+2. create a conda env `walrus-tusk`:
 
 ```bash
 conda create -n walrus-tusk python=3.11 ffmpeg imageio-ffmpeg jupyterlab ipykernel

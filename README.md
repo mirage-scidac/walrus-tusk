@@ -6,8 +6,8 @@
 conda create -n walrus-tusk python=3.11 ffmpeg imageio-ffmpeg jupyterlab ipykernel
 ```
 3. activate conda env.
-4. clone and install walrus: e.g., `pip install -e ../walrus/`
-4. install walrus-tusk: `pip install -e .`
+4. clone and install walrus from the sibling checkout: `pip install -e ../walrus/`
+5. install walrus-tusk: `pip install -e .`
 
 # Running tests
 

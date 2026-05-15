@@ -1,0 +1,76 @@
+*.pyc
+__pycache__/
+*.log
+*.tmp
+
+# ignore checkpoints and configs
+**/checkpoints*
+
+# ignore output folders
+**/results*
+**/out
+**/plots*
+**/inference_plots
+**/saved_model
+**outputs/**
+**wandb/**
+
+# Notebook generated artifacts
+notebooks/.cache/
+notebooks/**/outputs/
+
+# Ignore movies
+*.mp4
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+#  Usually these files are written by a python script from a template
+#  before PyInstaller builds the exe, so as to inject date/other infos into it.
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Large datasets and generated caches/artifacts
+experiments/**/data/snapshot/
+experiments/**/data/cache/
+experiments/**/data/**/*.tar
+experiments/**/data/**/*.tar.gz
+experiments/**/data/**/*.zip
+data/**/*.tar
+data/**/*.tar.gz
+data/**/*.zip
+
+# Common large scientific/model files
+*.h5
+*.hdf5
+*.npz
+*.npy
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# Keep the lightweight demo sample data under version control.
+!notebooks/demo_data/sample_0000000.hdf5

@@ -1,0 +1,164 @@
+# Tiny Walrus config derived from baseline for local CPU-friendly runs.
+name: walrus_local_tiny
+automatic_setup: true
+
+trainer:
+  _target_: walrus.trainer.Trainer
+  max_epoch: 1
+  val_frequency: 1000
+  rollout_val_frequency: 1000
+  short_validation_length: 2
+  max_rollout_steps: 4
+  num_time_intervals: 2
+  enable_amp: false
+  loss_fn:
+    _target_: the_well.benchmark.metrics.MAE
+  formatter:
+    _target_: hydra.utils.get_class
+    path: walrus.data.well_to_multi_transformer.ChannelsFirstWithTimeFormatter
+  revin:
+    _target_: walrus.trainer.normalization_strat.SamplewiseRevNormalization
+    _partial_: true
+  prediction_type: delta
+  grad_acc_steps: 1
+  image_validation: true
+  video_validation: true
+  dump_prediction_to_disk: true
+  num_detailed_logs: 2
+  gradient_log_level: 0
+  clip_gradient: 5.0
+  log_interval: 10
+  loss_multiplier: 100.0
+  lr_scheduler_per_step: false
+  validation_suite:
+    - _target_: the_well.benchmark.metrics.NRMSE
+    - _target_: the_well.benchmark.metrics.VRMSE
+    - _target_: the_well.benchmark.metrics.binned_spectral_mse
+    - _target_: the_well.benchmark.metrics.PearsonR
+  batch_aggregation_fns:
+    - torch.mean
+    - torch.median
+    - torch.std
+
+optimizer:
+  _target_: torch.optim.AdamW
+  weight_decay: 0.0001
+  eps: 1.0e-10
+  lr: 0.0002
+
+lr_scheduler:
+  _target_: walrus.optim.schedulers.InverseSqrtLinearWarmupSqrtCooldown
+  warmup_epochs: 1
+  cooldown_epochs: 1
+  warmup_lr_factor: 0.1
+  cooldown_lr_factor: 0.001
+
+model:
+  encoder:
+    _partial_: true
+    _target_: walrus.models.encoders.vstride_encoder.SpaceBagAdaptiveDVstrideEncoder
+    learned_pad: true
+    base_kernel_size1d:
+      - - 4
+        - 4
+    base_kernel_size2d:
+      - - 8
+        - 4
+      - - 8
+        - 4
+    base_kernel_size3d:
+      - - 8
+        - 4
+      - - 8
+        - 4
+      - - 8
+        - 4
+    groups: 1
+    kernel_scales_seq:
+      - - 2
+        - 2
+      - - 4
+        - 2
+    variable_downsample: true
+    variable_deterministic_ds: true
+    activation:
+      _partial_: true
+      _target_: torch.nn.SiLU
+  decoder:
+    _partial_: true
+    _target_: walrus.models.decoders.vstride_decoder.AdaptiveDVstrideDecoder
+    learned_pad: true
+    base_kernel_size1d:
+      - - 4
+        - 4
+    base_kernel_size2d:
+      - - 8
+        - 4
+      - - 8
+        - 4
+    base_kernel_size3d:
+      - - 8
+        - 4
+      - - 8
+        - 4
+      - - 8
+        - 4
+    groups: 1
+    activation:
+      _partial_: true
+      _target_: torch.nn.SiLU
+  processor:
+    space_mixing:
+      _partial_: true
+      _target_: walrus.models.spatial_blocks.full_attention.FullAttention
+      num_heads: 1
+      mlp_dim: null
+    time_mixing:
+      _partial_: true
+      _target_: walrus.models.temporal_blocks.axial_time_attention.AxialTimeAttention
+      num_heads: 1
+      bias_type: rel
+    channel_mixing:
+      _partial_: true
+      _target_: torch.nn.Identity
+    _partial_: true
+    _target_: walrus.models.spatiotemporal_blocks.space_time_split.SpaceTimeSplitBlock
+  norm_layer:
+    _partial_: true
+    _target_: walrus.models.shared_utils.normalization.RMSGroupNorm
+  _target_: walrus.models.IsotropicModel
+  hidden_dim: 128
+  projection_dim: 8
+  intermediate_dim: 64
+  processor_blocks: 1
+  drop_path: 0.0
+  groups: 1
+  max_d: 3
+  static_axes: true
+  weight_tied_axes: false
+  causal_in_time: true
+  include_d:
+    - 2
+    - 3
+  jitter_patches: true
+  use_periodic_fixed_jitter: true
+  input_field_drop: 0.0
+  gradient_checkpointing_freq: 0
+
+# Minimal defaults keeping other sections compatible with the adapter
+data:
+  field_index_map_override: {}
+
+distribution:
+  distribution_type: local
+  local_size: 1
+
+checkpoint:
+  _target_: walrus.trainer.checkpoints.CheckPointer
+  save_dir: ./checkpoints
+  load_checkpoint_path: null
+  coalesced_checkpoint_path: null
+  save_best: true
+  checkpoint_frequency: 1
+  align_fields: true
+  load_chkpt_after_finetuning_expansion: false

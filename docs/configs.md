@@ -1,0 +1,107 @@
+# walrus-tusk Config Workflow
+
+walrus-tusk fine-tuning starts from a small experiment YAML, then renders the
+concrete Walrus config consumed by the trainer.
+
+```text
+experiment.yaml
+  + package base Walrus config
+  + optional walrus_overrides
+  + adapter-derived dataset/checkpoint/training values
+  = effective_config.yaml
+```
+
+Render before training when you want to inspect exactly what Walrus will see:
+
+```bash
+python -m walrus_tusk.cli.render_config \
+  --config examples/generic/experiment_config.yaml
+```
+
+Training uses the same rendering path:
+
+```bash
+python -m walrus_tusk.cli.run_finetune \
+  --config examples/generic/experiment_config.yaml
+```
+
+Rollout uses a training manifest and checkpoint:
+
+```bash
+python -m walrus_tusk.cli.run_rollout \
+  --config rollout.yaml \
+  --checkpoint-path outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last \
+  --manifest-path outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
+```
+
+## Experiment YAML Reference
+
+Top-level keys:
+
+| Key | Used by | Purpose |
+| --- | --- | --- |
+| `base_config` | render/train | Package base Walrus config name, or a YAML path. Defaults to `extended_config`. |
+| `experiment` | render/train | Run naming and output location. |
+| `dataset` | render/train | Converted cache, schema, and channel metadata. |
+| `model` | render/train | Checkpoint and resume options. |
+| `training` | render/train | User-facing training, sampling, and validation schedule options. |
+| `runtime` | render/train | Distribution, workers, and logging options. |
+| `outputs` | train/rollout | Optional requested rollout return fields. |
+| `pipeline` | phase-field pipeline | Optional post-train rollout/visualization orchestration. |
+| `inference` | rollout/visualization | Optional standalone rollout inputs such as `max_rollout_steps`, checkpoint paths, and output paths. |
+| `walrus_overrides` | render/train | Raw deep-merge patch onto the base Walrus config before adapter-derived values are written. |
+
+Rollout horizon appears in two places because the two phases use different
+Walrus entry points: `training.max_rollout_steps` configures trainer/data
+validation rollouts during fine-tuning, while `inference.max_rollout_steps`
+overrides the standalone post-train rollout horizon.
+
+Walrus Trainer already runs final validation/test rollouts during fine-tuning.
+In the phase-field pipeline, `pipeline.run_post_train_rollout: false` skips only
+the separate validation-mode rollout job. If
+`pipeline.generate_rollout_visuals_after_train: true`, the pipeline renders from
+the rollout dumps produced by training instead. Set
+`pipeline.run_post_train_rollout: true` only when you intentionally want a second
+rollout pass from the saved checkpoint. Training-time rollout artifacts live
+under `<experiment-output>/<experiment-name>/viz/`; separate post-train rollout
+artifacts live under `<experiment-output>/<experiment-name>/rollout/viz/`.
+
+`pipeline.rollout_visualization_format` selects the optional rendered movie
+format (`none`, `gif`, `mp4`, or `both`). When
+`pipeline.generate_rollout_visuals_after_train: true`, the adapter sets
+`trainer.dump_prediction_to_disk: true` in the effective Walrus config so the
+renderer can read the generated `.npy` prediction/reference dumps, including
+when `base_config: extended_config` is used.
+
+Important dataset keys:
+
+| Key | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `dataset_id` | string | yes | Dataset identifier passed into Walrus dataset metadata. |
+| `local_cache_dir` | string/path | yes | Parent directory containing `${local_cache_dir}/${dataset_id}`. |
+| `channel_metadata.schema_path` | string/path | yes | Explicit schema file for channels and field-index mapping. |
+| `channel_metadata.variable_field_names` | list[string] | no | Optional variable-field override; defaults to schema. |
+| `channel_metadata.constant_field_names` | list[string] | no | Optional constant-field override; defaults to schema. |
+
+Schema files define `variable_field_names`, `constant_field_names`, and either a
+full `field_to_index_map` or a Walrus base field map plus `appended_fields`.
+Core schema handling is physics-agnostic: there is no required field named
+`damage`.
+
+Precedence is:
+
+```text
+1. package base Walrus config
+2. walrus_overrides / walrus
+3. adapter-derived walrus-tusk values
+4. CLI flags such as --distribution and --max-train-steps
+```
+
+Rendered artifacts are written under `experiment.output_dir / experiment.name`:
+
+| File | Purpose |
+| --- | --- |
+| `effective_config.yaml` | Final Walrus config passed to Trainer. |
+| `restart_config.yaml` | Small resume-oriented walrus-tusk config. |
+| `walrus_tusk_manifest.yaml` | Provenance, schema, paths, and checkpoint metadata. |
+| `finetune_report.json` | Machine-readable run summary. |

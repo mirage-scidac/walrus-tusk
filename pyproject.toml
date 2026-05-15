@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "walrus-tusk"
+version = "0.1.0"
+description = ""
+authors = [
+    {name = "Benjamin Jasperson"},
+    {name = "Kira Tan"},
+    {name = "Krishna Garikipati"},    
+]
+dependencies = [
+    "omegaconf",
+    "pyyaml",
+    # Pulls the latest main branch directly from GitHub
+    # "walrus @ git+https://github.com/PolymathicAI/walrus.git",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+walrus_tusk = ["core/configs/base/*.yaml", "phase_field/configs/schema/*.yaml"]

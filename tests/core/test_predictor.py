@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from omegaconf import OmegaConf
+import torch
+from torch import nn
+import yaml
+
+from walrus_tusk.core.predictor import WalrusPredictor, export_model_bundle
+
+
+class DummyWalrusModel(nn.Module):
+    causal_in_time = False
+
+    def __init__(self, n_states: int) -> None:
+        super().__init__()
+        self.n_states = n_states
+        self.weight = nn.Parameter(torch.ones(()))
+
+    def forward(self, x, field_indices, boundary_conditions, metadata=None):
+        return torch.zeros_like(x[-1:]) * self.weight
+
+
+def _write_bundle_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
+    checkpoint_dir = tmp_path / "checkpoints" / "last"
+    checkpoint_dir.mkdir(parents=True)
+    model = DummyWalrusModel(n_states=3)
+    torch.save({"epoch": 3}, checkpoint_dir / "metadata.pt")
+    torch.save({"app": {"model": model.state_dict()}}, checkpoint_dir / "full_checkpoint.pt")
+
+    effective_config = tmp_path / "effective_config.yaml"
+    cfg = {
+        "model": {"_target_": f"{__name__}.DummyWalrusModel"},
+        "trainer": {
+            "revin": {
+                "_target_": "walrus.trainer.normalization_strat.SamplewiseRevNormalization",
+                "_partial_": True,
+            },
+            "prediction_type": "delta",
+            "max_rollout_steps": 2,
+        },
+        "data": {
+            "wandb_data_name": "unit_dataset",
+            "field_index_map_override": {"damage": 0, "density": 1, "g_c": 2},
+        },
+    }
+    OmegaConf.save(OmegaConf.create(cfg), effective_config)
+
+    schema_path = tmp_path / "schema.yaml"
+    schema_path.write_text("schema_version: 1\n", encoding="utf-8")
+    manifest = {
+        "effective_config_path": str(effective_config),
+        "dataset_id": "unit_dataset",
+        "schema_path": str(schema_path),
+        "field_to_index_map": {"damage": 0, "density": 1, "g_c": 2},
+        "variable_field_names": ["damage"],
+        "constant_field_names": ["density", "g_c"],
+        "outputs": {"return_fields": ["damage"]},
+    }
+    manifest_path = tmp_path / "walrus_tusk_manifest.yaml"
+    manifest_path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    return checkpoint_dir, manifest_path, effective_config
+
+
+def test_export_model_bundle_copies_checkpoint_and_metadata(tmp_path: Path) -> None:
+    checkpoint_dir, manifest_path, _ = _write_bundle_inputs(tmp_path)
+    output_dir = tmp_path / "bundle"
+
+    bundle = export_model_bundle(
+        checkpoint_path=checkpoint_dir,
+        manifest_path=manifest_path,
+        output_dir=output_dir,
+    )
+
+    assert bundle.root == output_dir.resolve()
+    assert (output_dir / "checkpoint" / "metadata.pt").exists()
+    assert (output_dir / "checkpoint" / "full_checkpoint.pt").exists()
+    assert (output_dir / "walrus_tusk_manifest.yaml").exists()
+    assert (output_dir / "effective_config.yaml").exists()
+    assert (output_dir / "schema.yaml").exists()
+    bundled_manifest = yaml.safe_load(
+        (output_dir / "walrus_tusk_manifest.yaml").read_text(encoding="utf-8")
+    )
+    assert bundled_manifest["effective_config_path"] == str(
+        (output_dir / "effective_config.yaml").resolve()
+    )
+    assert bundled_manifest["latest_checkpoint_path"] == str(
+        (output_dir / "checkpoint").resolve()
+    )
+    card = yaml.safe_load((output_dir / "model_card.yaml").read_text(encoding="utf-8"))
+    assert card["format"] == "walrus_tusk_model_bundle"
+    assert card["variable_field_names"] == ["damage"]
+
+
+def test_walrus_predictor_load_bundle_predicts_named_fields(tmp_path: Path) -> None:
+    checkpoint_dir, manifest_path, _ = _write_bundle_inputs(tmp_path)
+    bundle = export_model_bundle(
+        checkpoint_path=checkpoint_dir,
+        manifest_path=manifest_path,
+        output_dir=tmp_path / "bundle",
+    )
+
+    predictor = WalrusPredictor.load_bundle(bundle.root, device="cpu")
+    input_fields = torch.arange(32, dtype=torch.float32).reshape(1, 2, 4, 4, 1)
+    constant_fields = torch.ones(1, 4, 4, 2)
+
+    result = predictor.predict(
+        input_fields=input_fields,
+        constant_fields=constant_fields,
+        n_steps=2,
+        return_fields=["damage"],
+    )
+
+    assert set(result.fields or {}) == {"damage"}
+    damage = result.fields["damage"]
+    assert damage.shape == (1, 2, 4, 4)
+    torch.testing.assert_close(damage[:, 0], input_fields[:, -1, ..., 0])
+    torch.testing.assert_close(damage[:, 1], input_fields[:, -1, ..., 0])

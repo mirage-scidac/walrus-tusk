@@ -1,0 +1,62 @@
+# Phase-field experiment config template
+# Copy this file and remove or edit fields as needed.
+# Data preparation options live in examples/phase_field/prepare_data.yaml.
+
+base_config: extended_config   # default: extended_config
+
+experiment:
+  name: phase_field_finetune_example   # default: phase_field_finetune
+  output_dir: ./outputs/phase_field    # default: ./outputs/phase_field
+
+dataset:
+  dataset_id: phase_field_steel_horizontal_v1   # required
+  local_cache_dir: data/demo/cache               # required
+  derived_variable_channels: []                  # default: []
+  channel_metadata:
+    schema_path: src/walrus_tusk/phase_field/configs/schema/phase_field_schema.yaml   # required
+    variable_field_names: null                   # default: schema-derived
+    constant_field_names: null                   # default: schema-derived
+
+model:
+  walrus_checkpoint_path: ./checkpoints/walrus.pt   # default: unset
+  resume_checkpoint_path: null                      # default: unset
+  auto_resume: false                                # default: false
+  prioritize_resume: true                           # default: true
+
+training:
+  batch_size: 1                                     # default: 1
+  n_steps_input: 8                                  # default: 6
+  n_steps_output: 1                                 # default: 1
+  min_dt_stride: 1                                  # default: 1
+  max_dt_stride: 3                                  # default: 1
+  max_samples: null                                 # default: auto train dataset length
+  max_epochs: 1                                     # default: base config value
+  max_rollout_steps: 256                            # default: 60 in the adapter
+  grad_acc_steps: 2                                 # default: base config value
+  learning_rate: 3.0e-4                             # default: base config value
+  checkpoint_frequency: 20                          # default: base config value
+  val_frequency: 20                                 # default: base config value
+  rollout_val_frequency: 20                         # default: base config value
+  restrict_train_num_trajectories: null             # default: unset
+  restrict_train_num_samples: null                  # default: unset
+  restriction_seed: 0                               # default: 0
+
+runtime:
+  distribution: local                               # default: local
+  num_workers: 8                                    # default: 0
+  wandb: true                                       # default: false
+  wandb_project_name: walrus_phase_field_example    # default: walrus
+
+outputs:
+  return_fields: [damage]                           # default: [damage]
+
+# WALRUS-specific overrides: keep only raw package knobs that the phase-field
+# adapter does not expose directly.
+walrus_overrides:
+  trainer:
+    enable_amp: true                                # default: base config value
+    amp_type: bfloat16                              # default: base config value
+  optimizer:
+    weight_decay: 1.0e-4                            # default: base config value
+  model:
+    hidden_dim: 96                                  # default: base config value

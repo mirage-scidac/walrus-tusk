@@ -1,0 +1,490 @@
+from __future__ import annotations
+
+import copy
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable
+
+import torch
+from hydra.utils import instantiate
+from omegaconf import DictConfig, OmegaConf
+
+from walrus.data.well_to_multi_transformer import ChannelsFirstWithTimeFormatter
+from walrus.trainer.checkpoints import CheckPointLoader
+
+from walrus_tusk.core.dataset import FieldDatasetMetadata
+from walrus_tusk.core.rollout import RolloutResult, resolve_return_fields
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    try:
+        import yaml  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("PyYAML is required for walrus-tusk model bundles.") from exc
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected mapping at root of {path}")
+    return data
+
+
+def _write_yaml(path: Path, payload: Any) -> None:
+    try:
+        import yaml  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("PyYAML is required for walrus-tusk model bundles.") from exc
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+
+def _checkpoint_dir(path: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    if resolved.is_dir():
+        return resolved
+    if resolved.name == "full_checkpoint.pt":
+        return resolved.parent
+    raise ValueError(
+        "checkpoint_path must be a Walrus checkpoint directory or full_checkpoint.pt"
+    )
+
+
+def _validate_checkpoint_dir(path: Path) -> None:
+    metadata = path / "metadata.pt"
+    if not metadata.exists():
+        raise FileNotFoundError(f"Checkpoint directory is missing metadata.pt: {path}")
+    if not (path / "full_checkpoint.pt").exists() and not (path / ".metadata").exists():
+        raise FileNotFoundError(
+            "Checkpoint directory must contain full_checkpoint.pt or DCP .metadata: "
+            f"{path}"
+        )
+
+
+def _find_manifest(checkpoint_path: Path) -> Path | None:
+    roots = [checkpoint_path, *checkpoint_path.resolve().parents]
+    seen: set[Path] = set()
+    for root in roots:
+        if root in seen:
+            continue
+        seen.add(root)
+        for name in ("walrus_tusk_manifest.yaml", "walrus_tusk_manifest.yml", "walrus_tusk_manifest.json"):
+            candidate = root / name
+            if candidate.exists():
+                return candidate
+    return None
+
+
+def _field_indices_from_manifest(manifest: dict[str, Any]) -> torch.Tensor:
+    field_to_index = manifest.get("field_to_index_map")
+    variable = manifest.get("variable_field_names") or []
+    constant = manifest.get("constant_field_names") or []
+    if not isinstance(field_to_index, dict):
+        raise ValueError("Manifest must include field_to_index_map for predictor input.")
+    names = [*variable, *constant]
+    return torch.tensor([int(field_to_index[name]) for name in names], dtype=torch.long)
+
+
+def _device_from_arg(device: str | torch.device | None) -> torch.device:
+    if device is None or str(device) == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(device)
+
+
+def _boundary_conditions_from_metadata(metadata: Any) -> list[list[int]]:
+    try:
+        from the_well.data.datasets import BoundaryCondition
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("the_well is required for Walrus predictor boundary conditions.") from exc
+    names = getattr(metadata, "boundary_condition_types", None) or []
+    if not names:
+        names = ["OPEN"] * int(getattr(metadata, "n_spatial_dims", 0))
+    return [[int(BoundaryCondition[str(name).upper()].value)] for name in names]
+
+
+@dataclass(frozen=True)
+class ModelBundle:
+    root: Path
+    checkpoint_path: Path
+    manifest_path: Path
+    effective_config_path: Path
+
+
+def export_model_bundle(
+    *,
+    checkpoint_path: str | Path,
+    manifest_path: str | Path,
+    output_dir: str | Path,
+    copy_checkpoint: bool = True,
+) -> ModelBundle:
+    """Create a portable walrus-tusk model bundle for solver integration."""
+
+    source_checkpoint = _checkpoint_dir(Path(checkpoint_path))
+    _validate_checkpoint_dir(source_checkpoint)
+    source_manifest = Path(manifest_path).expanduser().resolve()
+    if not source_manifest.exists():
+        raise FileNotFoundError(f"Manifest path does not exist: {source_manifest}")
+    manifest = _load_yaml(source_manifest)
+    effective_raw = manifest.get("effective_config_path") or manifest.get("walrus_config_path")
+    if not isinstance(effective_raw, str) or not effective_raw:
+        raise ValueError("Manifest must include effective_config_path or walrus_config_path")
+    source_effective = Path(effective_raw).expanduser().resolve()
+    if not source_effective.exists():
+        raise FileNotFoundError(f"Effective config path does not exist: {source_effective}")
+
+    root = Path(output_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    target_checkpoint = root / "checkpoint"
+    if copy_checkpoint:
+        if target_checkpoint.exists():
+            shutil.rmtree(target_checkpoint)
+        shutil.copytree(source_checkpoint, target_checkpoint, symlinks=True)
+    else:
+        target_checkpoint = source_checkpoint
+
+    target_manifest = root / "walrus_tusk_manifest.yaml"
+    target_effective = root / "effective_config.yaml"
+    shutil.copy2(source_effective, target_effective)
+
+    schema_raw = manifest.get("schema_path")
+    target_schema = None
+    if isinstance(schema_raw, str) and schema_raw:
+        schema_path = Path(schema_raw).expanduser().resolve()
+        if schema_path.exists():
+            target_schema = root / "schema.yaml"
+            shutil.copy2(schema_path, target_schema)
+
+    bundled_manifest = dict(manifest)
+    bundled_manifest["effective_config_path"] = str(target_effective)
+    bundled_manifest["effective_walrus_config_path"] = str(target_effective)
+    bundled_manifest["walrus_config_path"] = str(target_effective)
+    bundled_manifest["latest_checkpoint_path"] = str(target_checkpoint)
+    if target_schema is not None:
+        bundled_manifest["schema_path"] = str(target_schema)
+    _write_yaml(target_manifest, bundled_manifest)
+
+    model_card = {
+        "format": "walrus_tusk_model_bundle",
+        "format_version": 1,
+        "checkpoint_path": "checkpoint" if copy_checkpoint else str(target_checkpoint),
+        "manifest_path": "walrus_tusk_manifest.yaml",
+        "effective_config_path": "effective_config.yaml",
+        "dataset_id": manifest.get("dataset_id"),
+        "variable_field_names": manifest.get("variable_field_names"),
+        "constant_field_names": manifest.get("constant_field_names"),
+        "return_fields": (manifest.get("outputs") or {}).get("return_fields"),
+    }
+    _write_yaml(root / "model_card.yaml", model_card)
+    return ModelBundle(
+        root=root,
+        checkpoint_path=target_checkpoint,
+        manifest_path=target_manifest,
+        effective_config_path=target_effective,
+    )
+
+
+class WalrusPredictor:
+    """Small inference wrapper around a saved Walrus checkpoint.
+
+    The public surface is intentionally scikit-learn-like: load an object once,
+    then call predict with raw tensors or a Walrus-format batch.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: torch.nn.Module,
+        cfg: DictConfig,
+        manifest: dict[str, Any],
+        checkpoint_path: Path,
+        device: torch.device,
+    ) -> None:
+        self.model = model
+        self.cfg = cfg
+        self.manifest = manifest
+        self.checkpoint_path = checkpoint_path
+        self.device = device
+        self.formatter = ChannelsFirstWithTimeFormatter()
+        revin_factory = instantiate(cfg.trainer.revin)
+        self.revin = revin_factory(None, device)
+        self.prediction_type = str(cfg.trainer.get("prediction_type", "delta"))
+        self.model_epsilon = float(cfg.trainer.get("epsilon", 1e-5))
+        self.max_rollout_steps = int(cfg.trainer.get("max_rollout_steps", 1))
+
+    @classmethod
+    def load_bundle(
+        cls,
+        path: str | Path,
+        *,
+        device: str | torch.device | None = "auto",
+    ) -> "WalrusPredictor":
+        root = Path(path).expanduser().resolve()
+        card = _load_yaml(root / "model_card.yaml")
+        checkpoint_raw = card.get("checkpoint_path", "checkpoint")
+        effective_raw = card.get("effective_config_path", "effective_config.yaml")
+        manifest_raw = card.get("manifest_path", "walrus_tusk_manifest.yaml")
+        checkpoint_path = Path(str(checkpoint_raw))
+        if not checkpoint_path.is_absolute():
+            checkpoint_path = root / checkpoint_path
+        effective_config_path = Path(str(effective_raw))
+        if not effective_config_path.is_absolute():
+            effective_config_path = root / effective_config_path
+        manifest_path = Path(str(manifest_raw))
+        if not manifest_path.is_absolute():
+            manifest_path = root / manifest_path
+        return cls.load(
+            checkpoint_path=checkpoint_path,
+            manifest_path=manifest_path,
+            effective_config_path=effective_config_path,
+            device=device,
+        )
+
+    @classmethod
+    def load(
+        cls,
+        *,
+        checkpoint_path: str | Path,
+        manifest_path: str | Path | None = None,
+        effective_config_path: str | Path | None = None,
+        device: str | torch.device | None = "auto",
+    ) -> "WalrusPredictor":
+        ckpt_dir = _checkpoint_dir(Path(checkpoint_path))
+        _validate_checkpoint_dir(ckpt_dir)
+        manifest_file = (
+            Path(manifest_path).expanduser().resolve()
+            if manifest_path is not None
+            else _find_manifest(ckpt_dir)
+        )
+        if manifest_file is None:
+            raise ValueError("WalrusPredictor.load requires a manifest_path or checkpoint sidecar.")
+        manifest = _load_yaml(manifest_file)
+        effective_raw = effective_config_path or manifest.get("effective_config_path") or manifest.get("walrus_config_path")
+        if not isinstance(effective_raw, (str, Path)) or not str(effective_raw):
+            raise ValueError("Predictor requires effective_config_path or walrus_config_path.")
+        cfg = OmegaConf.load(Path(effective_raw).expanduser().resolve())
+        if not isinstance(cfg, DictConfig):
+            raise ValueError(f"Expected Walrus DictConfig at {effective_raw}")
+        device_obj = _device_from_arg(device)
+        model = cls._instantiate_model(cfg, manifest)
+        cls._load_weights(model=model, cfg=cfg, checkpoint_path=ckpt_dir, manifest=manifest)
+        model.to(device_obj)
+        model.eval()
+        return cls(
+            model=model,
+            cfg=cfg,
+            manifest=manifest,
+            checkpoint_path=ckpt_dir,
+            device=device_obj,
+        )
+
+    @staticmethod
+    def _instantiate_model(cfg: DictConfig, manifest: dict[str, Any]) -> torch.nn.Module:
+        field_map = manifest.get("field_to_index_map") or cfg.data.get("field_index_map_override")
+        if not isinstance(field_map, dict) or not field_map:
+            raise ValueError("Predictor requires field_to_index_map in manifest or config.")
+        n_states = max(int(v) for v in field_map.values()) + 1
+        model = instantiate(cfg.model, n_states=n_states)
+        if hasattr(cfg, "finetuning_mods") and hasattr(model, "add_ft_options"):
+            model.add_ft_options(cfg.finetuning_mods)
+        return model
+
+    @staticmethod
+    def _load_weights(
+        *,
+        model: torch.nn.Module,
+        cfg: DictConfig,
+        checkpoint_path: Path,
+        manifest: dict[str, Any],
+    ) -> None:
+        full_checkpoint = checkpoint_path / "full_checkpoint.pt"
+        if full_checkpoint.exists():
+            payload = torch.load(full_checkpoint, map_location="cpu", weights_only=False)
+            model.load_state_dict(payload["app"]["model"], strict=True)
+            return
+        checkpointer = CheckPointLoader(
+            save_dir=checkpoint_path.parent,
+            load_checkpoint_path=checkpoint_path,
+            prioritize_resume=False,
+        )
+        checkpointer.load(model, optimizer=None, local=False)
+
+    def _metadata_from_inputs(
+        self,
+        input_fields: torch.Tensor,
+        constant_fields: torch.Tensor | None,
+        metadata: Any | None,
+    ) -> Any:
+        if metadata is not None:
+            return metadata
+        variable = tuple(self.manifest.get("variable_field_names") or [])
+        constant = tuple(self.manifest.get("constant_field_names") or [])
+        if not variable:
+            raise ValueError("metadata is required when manifest has no variable_field_names.")
+        spatial_resolution = tuple(int(v) for v in input_fields.shape[2:-1])
+        n_spatial_dims = len(spatial_resolution)
+        return FieldDatasetMetadata(
+            dataset_name=str(self.manifest.get("dataset_id", self.cfg.data.wandb_data_name)),
+            n_spatial_dims=n_spatial_dims,
+            field_names={0: list(variable)},
+            constant_field_names={0: list(constant)},
+            scalar_names=[],
+            constant_scalar_names=[],
+            boundary_condition_types=["OPEN"] * n_spatial_dims,
+            spatial_resolution=spatial_resolution,
+        )
+
+    def _batch_from_inputs(
+        self,
+        *,
+        input_fields: Any,
+        constant_fields: Any | None = None,
+        n_steps: int,
+        metadata: Any | None = None,
+        field_indices: Any | None = None,
+        boundary_conditions: Any | None = None,
+    ) -> dict[str, Any]:
+        x = torch.as_tensor(input_fields, dtype=torch.float32)
+        if x.ndim < 4:
+            raise ValueError("input_fields must have shape B T ... C")
+        constants = (
+            torch.as_tensor(constant_fields, dtype=torch.float32)
+            if constant_fields is not None
+            else None
+        )
+        meta = self._metadata_from_inputs(x, constants, metadata)
+        output_shape = (x.shape[0], int(n_steps), *x.shape[2:])
+        batch: dict[str, Any] = {
+            "input_fields": x,
+            "output_fields": torch.zeros(output_shape, dtype=x.dtype),
+            "field_indices": (
+                torch.as_tensor(field_indices, dtype=torch.long)
+                if field_indices is not None
+                else _field_indices_from_manifest(self.manifest)
+            ),
+            "boundary_conditions": torch.as_tensor(
+                boundary_conditions
+                if boundary_conditions is not None
+                else _boundary_conditions_from_metadata(meta),
+                dtype=torch.long,
+            ),
+            "metadata": meta,
+            "padded_field_mask": torch.ones(x.shape[-1], dtype=torch.bool),
+        }
+        if constants is not None:
+            batch["constant_fields"] = constants
+        return batch
+
+    def predict(
+        self,
+        input_fields: Any,
+        constant_fields: Any | None = None,
+        *,
+        n_steps: int,
+        return_fields: Iterable[str] | None = None,
+        metadata: Any | None = None,
+        field_indices: Any | None = None,
+        boundary_conditions: Any | None = None,
+    ) -> RolloutResult:
+        batch = self._batch_from_inputs(
+            input_fields=input_fields,
+            constant_fields=constant_fields,
+            n_steps=n_steps,
+            metadata=metadata,
+            field_indices=field_indices,
+            boundary_conditions=boundary_conditions,
+        )
+        return self.predict_batch(batch, n_steps=n_steps, return_fields=return_fields)
+
+    def predict_batch(
+        self,
+        batch: dict[str, Any],
+        *,
+        n_steps: int | None = None,
+        return_fields: Iterable[str] | None = None,
+    ) -> RolloutResult:
+        steps = int(n_steps or self.max_rollout_steps)
+        if "output_fields" not in batch:
+            x = batch["input_fields"]
+            batch = dict(batch)
+            output_shape = (x.shape[0], steps, *x.shape[2:])
+            batch["output_fields"] = (
+                torch.zeros(output_shape, dtype=x.dtype, device=x.device)
+                if isinstance(x, torch.Tensor)
+                else torch.zeros(output_shape, dtype=torch.float32)
+            )
+        with torch.inference_mode():
+            y_pred = self._rollout_tensor(batch, steps)
+        variable_names = tuple(self.manifest.get("variable_field_names") or [])
+        fields_to_return = resolve_return_fields(return_fields, variable_field_names=variable_names)
+        field_outputs: dict[str, Any] = {}
+        for name in fields_to_return:
+            if name not in variable_names:
+                raise ValueError(f"Requested field {name!r} is not in variable_field_names.")
+            field_outputs[name] = y_pred[..., variable_names.index(name)].detach().cpu()
+        return RolloutResult(fields=field_outputs)
+
+    def _rollout_tensor(self, batch: dict[str, Any], n_steps: int) -> torch.Tensor:
+        model = self.model
+        formatter = self.formatter
+        metadata = batch["metadata"]
+        moving_batch = {
+            k: v.to(self.device, non_blocking=True)
+            if isinstance(v, torch.Tensor) and k not in {"metadata", "boundary_conditions"}
+            else v
+            for k, v in copy.deepcopy(batch).items()
+        }
+        if "padded_field_mask" not in moving_batch:
+            moving_batch["padded_field_mask"] = torch.ones(
+                moving_batch["input_fields"].shape[-1],
+                dtype=torch.bool,
+                device=self.device,
+            )
+        train_rollout_limit = (
+            int(moving_batch["input_fields"].shape[1])
+            if getattr(model, "causal_in_time", False)
+            else 1
+        )
+        rollout_steps = int(n_steps)
+        y_preds: list[torch.Tensor] = []
+        for i in range(train_rollout_limit - 1, rollout_steps):
+            inputs, _ = formatter.process_input(moving_batch)
+            inputs = list(inputs)
+            normalization_stats = self.revin.compute_stats(
+                inputs[0], metadata, epsilon=self.model_epsilon
+            )
+            normalized_inputs = inputs[:]
+            normalized_inputs[0] = self.revin.normalize_stdmean(
+                normalized_inputs[0], normalization_stats
+            )
+            y_pred = model(
+                normalized_inputs[0],
+                normalized_inputs[1],
+                normalized_inputs[2].tolist()
+                if hasattr(normalized_inputs[2], "tolist")
+                else normalized_inputs[2],
+                metadata=metadata,
+            )
+            if getattr(model, "causal_in_time", False):
+                y_pred = y_pred[-1:]
+            if self.prediction_type == "delta":
+                y_pred = inputs[0][-y_pred.shape[0] :].float() + self.revin.denormalize_delta(
+                    y_pred, normalization_stats
+                )
+            elif self.prediction_type == "full":
+                y_pred = self.revin.denormalize_stdmean(y_pred, normalization_stats)
+            else:
+                raise ValueError(f"Invalid prediction_type: {self.prediction_type}")
+            y_pred = formatter.process_output(y_pred, metadata)[
+                ..., : moving_batch["output_fields"].shape[-1]
+            ]
+            mask = moving_batch["padded_field_mask"]
+            if mask.shape[0] != y_pred.shape[-1]:
+                mask = mask[: y_pred.shape[-1]]
+            y_pred = y_pred.masked_fill(~mask, 0.0)
+            if i != rollout_steps - 1:
+                moving_batch["input_fields"] = torch.cat(
+                    [moving_batch["input_fields"][:, 1:], y_pred[:, -1:]], dim=1
+                )
+            if getattr(model, "causal_in_time", False) and i == train_rollout_limit - 1:
+                y_preds.append(y_pred)
+            else:
+                y_preds.append(y_pred[:, -1:])
+        return torch.cat(y_preds, dim=1)

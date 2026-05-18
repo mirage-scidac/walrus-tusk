@@ -1,12 +1,12 @@
 base_config: walrus_local_tiny
 
 experiment:
-  name: demo1_phase_field_lightweight
-  output_dir: notebooks/.cache/demo1_phase_field/outputs
+  name: demo_phase_field_lightweight
+  output_dir: notebooks/.cache/demo_phase_field/outputs
 
 dataset:
   dataset_id: phase_field_steel_horizontal_v1
-  local_cache_dir: notebooks/.cache/demo1_phase_field/cache
+  local_cache_dir: notebooks/.cache/demo_phase_field/cache
   channel_metadata:
     schema_path: src/walrus_tusk/phase_field/configs/schema/phase_field_schema.yaml
 
@@ -25,7 +25,6 @@ training:
   learning_rate: 1.0e-4
   max_epochs: 150
   max_rollout_steps: 256
-  # max_samples: 1
   val_frequency: 1000
   rollout_val_frequency: 1000
 

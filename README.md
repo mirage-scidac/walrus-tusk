@@ -101,26 +101,3 @@ For local development across dependent checkouts, prefer editable installs (`pip
 ---
 
 This README focuses on the adapter responsibilities and general developer guidance. Domain-specific usage and examples live in the corresponding specialization repositories.
-```bash
-python scripts/download_walrus_checkpoint.py \
-  --repo-id polymathic-ai/walrus \
-  --filename <checkpoint-file-in-repo> \
-  --checkpoint-dir checkpoints \
-  --output-name walrus.pt
-```
-
-## Design note
-
-Keep domain-specific code (data converters, field schemas, derived loss/metric implementations, and example notebooks) in separate repositories or packages that depend on `walrus-tusk`. That separation keeps the adapter small and reusable across different research projects.
-
-## Contributing
-
-For local development across dependent checkouts, prefer editable installs (`pip install -e`) for rapid iteration. When writing a new specialization package:
-
-1. Create a separate repository or package that depends on `walrus-tusk`.
-2. Provide example configs and a small demo dataset to validate the end-to-end workflow.
-3. Add tests that exercise both the conversion and the rendered Walrus config produced by `walrus-tusk`.
-
----
-
-This README focuses on the adapter responsibilities and general developer guidance. Domain-specific usage and examples live in the corresponding specialization repositories.

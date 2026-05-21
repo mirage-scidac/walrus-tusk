@@ -86,6 +86,15 @@ python scripts/download_walrus_checkpoint.py \
   --output-name walrus.pt
 ```
 
+Notes:
+
+- Current checkpoint filename: walrus.pt
+- If `--filename` is omitted, auto-selection works only when exactly one
+	checkpoint-like file exists in the repo.
+- For gated/private repos, run `huggingface-cli login` first.
+- The phase-field config that consumes this file is
+	`experiments/260418/configs/phase_field_finetune_steel_horizontal.yaml`.
+
 ## Design note
 
 Keep domain-specific code (data converters, field schemas, derived loss/metric implementations, and example notebooks) in separate repositories or packages that depend on `walrus-tusk`. That separation keeps the adapter small and reusable across different research projects.

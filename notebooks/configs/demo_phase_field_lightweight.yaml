@@ -1,0 +1,40 @@
+base_config: walrus_local_tiny
+
+experiment:
+  name: demo_phase_field_lightweight
+  output_dir: notebooks/.cache/demo_phase_field/outputs
+
+dataset:
+  dataset_id: phase_field_steel_horizontal_v1
+  local_cache_dir: notebooks/.cache/demo_phase_field/cache
+  channel_metadata:
+    schema_path: src/walrus_tusk/phase_field/configs/schema/phase_field_schema.yaml
+
+# This demo starts from the tiny random architecture. To fine-tune from a
+# pretrained Walrus checkpoint instead, replace this block with:
+#
+# model:
+#   walrus_checkpoint_path: ./checkpoints/walrus.pt
+model: {}
+
+training:
+  n_steps_input: 8
+  n_steps_output: 1
+  batch_size: 1
+  grad_acc_steps: 2
+  learning_rate: 1.0e-4
+  max_epochs: 150
+  max_rollout_steps: 256
+  val_frequency: 1000
+  rollout_val_frequency: 1000
+
+runtime:
+  distribution: local
+  num_workers: 6
+  seed: 0
+  wandb: false
+
+pipeline:
+  run_post_train_rollout: false
+  generate_rollout_visuals_after_train: true
+  rollout_visualization_format: mp4

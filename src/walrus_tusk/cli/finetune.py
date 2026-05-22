@@ -2,16 +2,88 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from walrus_tusk.core.rendering import render_walrus_config
+from walrus_tusk.core.config import _load_yaml
+from walrus_tusk.core.dump_discovery import _latest_walrus_prediction_dump, _matching_reference_dump
+from walrus_tusk.core.rollout_visualization import (
+    render_rollout_npz_visualizations,
+    render_video,
+    rollout_visualization_formats,
+    run_post_train_rollout_enabled,
+)
 from walrus_tusk.core.training_adapter import (
     run_walrus_dry_run,
     run_walrus_training,
 )
+from walrus_tusk.cli.run_rollout import run_rollout
 
 
 def _log(message: str) -> None:
     print(f"[finetune] {message}", flush=True)
+
+
+def _pipeline_config(experiment_cfg: dict[str, Any]) -> dict[str, Any]:
+    pipeline_cfg = experiment_cfg.get("pipeline", {})
+    if pipeline_cfg is None:
+        return {}
+    if not isinstance(pipeline_cfg, dict):
+        raise ValueError("Config field 'pipeline' must be a mapping")
+    return pipeline_cfg
+
+
+def _finetune_visualization_source(finetune_result: dict[str, Any]) -> dict[str, Any]:
+    manifest_path_raw = finetune_result.get("manifest_path")
+    if not isinstance(manifest_path_raw, str) or not manifest_path_raw:
+        return {}
+
+    manifest_path = Path(manifest_path_raw).expanduser().resolve()
+    try:
+        manifest = _load_yaml(manifest_path)
+    except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+        _log(f"Warning: could not read manifest for training visualizations: {exc}")
+        return {}
+
+    experiment_dir = manifest.get("experiment_dir")
+    if not isinstance(experiment_dir, str) or not experiment_dir:
+        return {}
+    return {"output_dir": experiment_dir}
+
+
+def _render_walrus_dump_visualizations(
+    *,
+    rollout_result: dict[str, Any],
+    visualization_formats: set[str],
+    visualization_field: str,
+) -> bool:
+    output_dir_raw = rollout_result.get("output_dir")
+    if not isinstance(output_dir_raw, str) or not output_dir_raw:
+        _log("Warning: rollout output directory missing, visualization skipped")
+        return False
+
+    output_dir = Path(output_dir_raw).expanduser().resolve()
+    ypred_path = _latest_walrus_prediction_dump(output_dir)
+    if ypred_path is None:
+        _log(
+            "Warning: no Walrus ypred_*.npy dumps found under rollout output, visualization skipped"
+        )
+        return False
+
+    yref_path = _matching_reference_dump(ypred_path)
+    rendered_any = False
+    for fmt in sorted(visualization_formats):
+        rendered_path = ypred_path.with_name(
+            f"{ypred_path.stem}_{visualization_field}_comparison.{fmt}"
+        )
+        render_video(
+            ypred_path=ypred_path,
+            yref_path=yref_path,
+            output_path=rendered_path,
+        )
+        _log(f"Wrote {fmt.upper()} to {rendered_path}")
+        rendered_any = True
+    return rendered_any
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,13 +117,87 @@ def run_finetune(
             walrus_cfg=rendered.walrus_cfg,
             adapter_metadata=rendered.adapter_metadata,
         )
+
+    pipeline_cfg = _pipeline_config(resolved.experiment_cfg)
+    run_post_train_rollout = run_post_train_rollout_enabled(pipeline_cfg)
+    generate_rollout_visuals_after_train = bool(
+        pipeline_cfg.get("generate_rollout_visuals_after_train", True)
+    )
+    visualization_field = str(pipeline_cfg.get("visualization_field", "damage"))
+    visualization_formats = rollout_visualization_formats(pipeline_cfg)
+
     _log("handing off to Walrus Trainer")
-    return run_walrus_training(
+    finetune_result = run_walrus_training(
         resolved=resolved,
         walrus_cfg=rendered.walrus_cfg,
         adapter_metadata=rendered.adapter_metadata,
         old_field_index_map=rendered.old_field_index_map,
     )
+
+    rollout_result: dict[str, Any] = {}
+    visualization_source_result: dict[str, Any] = {}
+    if run_post_train_rollout:
+        _log("starting post-train rollout/validation phase")
+        rollout_result = run_rollout(
+            config_path=config_path,
+            checkpoint_path_override=finetune_result.get("checkpoint_path"),
+            manifest_path_override=finetune_result.get("manifest_path"),
+        )
+        visualization_source_result = rollout_result
+        _log("post-train rollout complete")
+    else:
+        visualization_source_result = _finetune_visualization_source(finetune_result)
+
+    if not generate_rollout_visuals_after_train:
+        _log("skipping visualization step")
+        return {**finetune_result, **rollout_result}
+
+    _log("starting post-train visualization phase")
+    try:
+        inference_cfg = resolved.experiment_cfg.get("inference", {})
+        if not isinstance(inference_cfg, dict):
+            inference_cfg = {}
+        output_npz = inference_cfg.get("output_npz")
+        if not output_npz:
+            if not visualization_formats:
+                _log("no rollout visualization format requested")
+                return {**finetune_result, **rollout_result}
+            if _render_walrus_dump_visualizations(
+                rollout_result=visualization_source_result,
+                visualization_formats=visualization_formats,
+                visualization_field=visualization_field,
+            ):
+                _log("visualization complete")
+            else:
+                _log(
+                    "Warning: 'inference.output_npz' not set and no Walrus dumps were rendered, visualization skipped"
+                )
+            return {**finetune_result, **rollout_result}
+
+        input_npz_path = Path(str(output_npz)).expanduser().resolve()
+        if not input_npz_path.exists():
+            _log(f"Warning: rollout NPZ not found at {input_npz_path}, visualization skipped")
+            return {**finetune_result, **rollout_result}
+
+        viz_output_dir = input_npz_path.with_suffix("")
+        viz_report = render_rollout_npz_visualizations(
+            input_npz_path=input_npz_path,
+            field_name=visualization_field,
+            output_dir=viz_output_dir,
+            formats=visualization_formats,
+        )
+        _log(
+            f"wrote {viz_report.get('png_count')} PNG frames to {viz_report.get('output_dir')}"
+        )
+        if "gif_path" in viz_report:
+            _log(f"Wrote GIF to {viz_report['gif_path']}")
+        if "mp4_path" in viz_report:
+            _log(f"Wrote MP4 to {viz_report['mp4_path']}")
+        _log("visualization complete")
+    except (FileNotFoundError, OSError, RuntimeError, ValueError, IndexError) as exc:
+        _log(f"Warning: visualization failed: {exc}")
+
+    return {**finetune_result, **rollout_result}
 
 
 def main() -> None:

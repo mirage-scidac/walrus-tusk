@@ -1,0 +1,401 @@
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+import warnings
+
+import numpy as np
+
+
+def rollout_visualization_formats(pipeline_cfg: dict[str, Any]) -> set[str]:
+    raw_format = pipeline_cfg.get("rollout_visualization_format")
+    if raw_format is not None:
+        if not isinstance(raw_format, str):
+            raise ValueError(
+                "pipeline.rollout_visualization_format must be one of: none, gif, mp4, both"
+            )
+        selected = raw_format.strip().lower()
+        if selected in {"", "none", "false", "off"}:
+            return set()
+        if selected == "both":
+            return {"gif", "mp4"}
+        if selected in {"gif", "mp4"}:
+            return {selected}
+        raise ValueError(
+            "pipeline.rollout_visualization_format must be one of: none, gif, mp4, both"
+        )
+
+    formats: set[str] = set()
+    if bool(pipeline_cfg.get("make_gif_after_train", False)):
+        formats.add("gif")
+    if bool(pipeline_cfg.get("make_mp4_after_train", False)):
+        formats.add("mp4")
+    return formats
+
+
+def run_post_train_rollout_enabled(pipeline_cfg: dict[str, Any]) -> bool:
+    if "run_post_train_rollout" in pipeline_cfg:
+        return bool(pipeline_cfg["run_post_train_rollout"])
+    return bool(pipeline_cfg.get("run_rollout_after_train", False))
+
+
+def _frame_to_2d(frame: np.ndarray) -> np.ndarray:
+    reduced = np.asarray(frame)
+    while reduced.ndim > 2:
+        axis_size = reduced.shape[-1]
+        if axis_size == 1:
+            reduced = reduced[..., 0]
+        else:
+            reduced = np.take(reduced, indices=axis_size // 2, axis=-1)
+    if reduced.ndim != 2:
+        raise ValueError(f"Expected frame to reduce to 2D, got shape {frame.shape}")
+    return reduced
+
+
+def _render_frame_png(
+    frame_2d: np.ndarray,
+    *,
+    vmin: float,
+    vmax: float,
+    title: str,
+    fig_width: float = 5.0,
+    fig_height: float = 4.0,
+    dpi: int = 150,
+    cmap: str = "viridis",
+) -> bytes:
+    try:
+        import matplotlib.pyplot as plt  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "matplotlib is required for rollout visualization. Install with `pip install matplotlib`."
+        ) from exc
+
+    fig, ax = plt.subplots(figsize=(fig_width, fig_height), constrained_layout=True)
+    im = ax.imshow(frame_2d, cmap=cmap, origin="lower", vmin=vmin, vmax=vmax)
+    ax.set_title(title)
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    buf = BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi)
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def _select_sample(array: np.ndarray, sample_index: int) -> np.ndarray:
+    if array.ndim >= 5:
+        if sample_index >= array.shape[0]:
+            raise IndexError(
+                f"sample-index {sample_index} is out of range for shape {array.shape}"
+            )
+        return np.asarray(array[sample_index])
+    return array
+
+
+def _select_channel(frame: np.ndarray, channel_index: int) -> np.ndarray:
+    reduced = np.asarray(frame)
+    if reduced.ndim >= 3:
+        channel_count = reduced.shape[-1]
+        if channel_count == 1:
+            reduced = reduced[..., 0]
+        else:
+            if channel_index >= channel_count:
+                raise IndexError(
+                    f"channel-index {channel_index} is out of range for frame shape {frame.shape}"
+                )
+            reduced = reduced[..., channel_index]
+    return _frame_to_2d(reduced)
+
+
+def _trajectory_frames(
+    trajectory: np.ndarray,
+    *,
+    sample_index: int,
+    channel_index: int,
+    start: int,
+    stop: int | None,
+    stride: int,
+) -> list[np.ndarray]:
+    selected = _select_sample(np.asarray(trajectory), sample_index)
+    if selected.ndim < 3:
+        raise ValueError(f"Expected trajectory with time and spatial axes, got {selected.shape}")
+    time_count = selected.shape[0]
+    stop = time_count if stop is None else min(stop, time_count)
+    if start < 0 or start >= stop:
+        raise ValueError(f"Invalid frame range start={start}, stop={stop}")
+    if stride < 1:
+        raise ValueError("--stride must be >= 1")
+    return [_select_channel(selected[t], channel_index) for t in range(start, stop, stride)]
+
+
+def _render_comparison_png(
+    *,
+    ref: np.ndarray,
+    pred: np.ndarray,
+    step: int,
+    cmap: str,
+    vmin: float,
+    vmax: float,
+    error_vmax: float,
+    fig_width: float,
+    fig_height: float,
+    dpi: int,
+) -> bytes:
+    try:
+        import matplotlib.pyplot as plt  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "matplotlib is required for video rendering. Install with `pip install matplotlib`."
+        ) from exc
+
+    fig, axes = plt.subplots(1, 3, figsize=(fig_width, fig_height), constrained_layout=True)
+    panels = (
+        ("ground truth", ref, cmap, vmin, vmax),
+        ("walrus", pred, cmap, vmin, vmax),
+        ("abs error", np.abs(pred - ref), "magma", 0.0, error_vmax),
+    )
+    for ax, (title, image, panel_cmap, panel_vmin, panel_vmax) in zip(axes, panels):
+        im = ax.imshow(
+            image,
+            cmap=panel_cmap,
+            origin="lower",
+            vmin=panel_vmin,
+            vmax=panel_vmax,
+        )
+        ax.set_title(f"{title} step {step}")
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+        fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    buffer = BytesIO()
+    fig.savefig(buffer, format="png", dpi=dpi)
+    plt.close(fig)
+    return buffer.getvalue()
+
+
+def _rendered_images_from_png_bytes(rendered_png_bytes: list[bytes]) -> list[np.ndarray]:
+    try:
+        import imageio.v2 as imageio  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "imageio is required for video output. Install with `pip install imageio[ffmpeg]`."
+        ) from exc
+    return [np.asarray(imageio.imread(BytesIO(blob))) for blob in rendered_png_bytes]
+
+
+def _sanitize_for_display(frame: np.ndarray, *, fill_value: float) -> np.ndarray:
+    return np.nan_to_num(
+        np.asarray(frame, dtype=np.float32),
+        nan=fill_value,
+        posinf=fill_value,
+        neginf=fill_value,
+    )
+
+
+def _finite_range(frames: list[np.ndarray]) -> tuple[float, float] | None:
+    finite_values = [np.asarray(frame)[np.isfinite(frame)] for frame in frames]
+    finite_values = [values for values in finite_values if values.size > 0]
+    if not finite_values:
+        return None
+    mins = [float(values.min()) for values in finite_values]
+    maxs = [float(values.max()) for values in finite_values]
+    return min(mins), max(maxs)
+
+
+def _write_video(output_path: Path, rendered_images: list[np.ndarray], *, fps: float, speed: float) -> None:
+    try:
+        import imageio.v2 as imageio  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "imageio is required for video output. Install with `pip install imageio[ffmpeg]`."
+        ) from exc
+    effective_fps = fps * speed
+    if effective_fps <= 0:
+        raise ValueError("--fps * --speed must be > 0")
+    if output_path.suffix.lower() == ".gif":
+        imageio.mimsave(output_path, rendered_images, duration=1.0 / effective_fps)
+    else:
+        imageio.mimsave(output_path, rendered_images, fps=effective_fps)
+
+
+def render_video(
+    *,
+    ypred_path: Path,
+    yref_path: Path,
+    output_path: Path,
+    sample_index: int = 0,
+    channel_index: int = 0,
+    start: int = 0,
+    stop: int | None = None,
+    stride: int = 1,
+    fps: float = 3.0,
+    speed: float = 1.0,
+    fig_width: float = 12.0,
+    fig_height: float = 4.0,
+    dpi: int = 150,
+    cmap: str = "viridis",
+    vmin: float | None = None,
+    vmax: float | None = None,
+    error_vmax: float | None = None,
+) -> Path:
+    pred = np.load(ypred_path)
+    ref = np.load(yref_path)
+    pred_frames = _trajectory_frames(
+        pred,
+        sample_index=sample_index,
+        channel_index=channel_index,
+        start=start,
+        stop=stop,
+        stride=stride,
+    )
+    ref_frames = _trajectory_frames(
+        ref,
+        sample_index=sample_index,
+        channel_index=channel_index,
+        start=start,
+        stop=stop,
+        stride=stride,
+    )
+    if len(pred_frames) != len(ref_frames):
+        raise ValueError(
+            f"Prediction/reference frame counts differ: {len(pred_frames)} != {len(ref_frames)}"
+        )
+    if not pred_frames:
+        raise ValueError("No frames selected for rendering")
+
+    value_frames = [*pred_frames, *ref_frames]
+    if vmin is None or vmax is None:
+        finite_range = _finite_range(value_frames)
+    else:
+        finite_range = None
+    if vmin is None:
+        if finite_range is None:
+            warnings.warn(
+                "All selected prediction/reference frames are non-finite; using fallback display range [0, 1].",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            resolved_vmin = 0.0
+        else:
+            resolved_vmin = finite_range[0]
+    else:
+        resolved_vmin = vmin
+    if vmax is None:
+        resolved_vmax = 1.0 if finite_range is None else finite_range[1]
+    else:
+        resolved_vmax = vmax
+    if np.isclose(resolved_vmin, resolved_vmax):
+        resolved_vmax = resolved_vmin + 1e-6
+
+    pred_frames_clean = [
+        _sanitize_for_display(frame, fill_value=resolved_vmin) for frame in pred_frames
+    ]
+    ref_frames_clean = [
+        _sanitize_for_display(frame, fill_value=resolved_vmin) for frame in ref_frames
+    ]
+    errors = [
+        np.abs(pred_frame - ref_frame)
+        for pred_frame, ref_frame in zip(pred_frames_clean, ref_frames_clean)
+    ]
+    resolved_error_vmax = (
+        max(float(error.max()) for error in errors)
+        if error_vmax is None
+        else error_vmax
+    )
+    if np.isclose(resolved_error_vmax, 0.0):
+        resolved_error_vmax = 1e-6
+
+    rendered_png_bytes = [
+        _render_comparison_png(
+            ref=ref_frame,
+            pred=pred_frame,
+            step=start + idx * stride,
+            cmap=cmap,
+            vmin=resolved_vmin,
+            vmax=resolved_vmax,
+            error_vmax=resolved_error_vmax,
+            fig_width=fig_width,
+            fig_height=fig_height,
+            dpi=dpi,
+        )
+        for idx, (pred_frame, ref_frame) in enumerate(zip(pred_frames_clean, ref_frames_clean))
+    ]
+    rendered_images = _rendered_images_from_png_bytes(rendered_png_bytes)
+    _write_video(output_path, rendered_images, fps=fps, speed=speed)
+    return output_path
+
+
+def render_rollout_npz_visualizations(
+    *,
+    input_npz_path: Path,
+    field_name: str,
+    output_dir: Path,
+    formats: set[str],
+    fps: float = 3.0,
+    speed: float = 1.0,
+    fig_width: float = 5.0,
+    fig_height: float = 4.0,
+    dpi: int = 150,
+    cmap: str = "viridis",
+) -> dict[str, Any]:
+    with np.load(input_npz_path) as payload:
+        if field_name not in payload:
+            raise ValueError(
+                f"Field '{field_name}' not found in rollout NPZ. Available keys: {list(payload.keys())}"
+            )
+        rollout = np.asarray(payload[field_name])
+
+    if rollout.ndim < 3:
+        raise ValueError(
+            f"Expected rollout field '{field_name}' to include time and spatial dimensions, got shape {rollout.shape}"
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    frames_2d = [_frame_to_2d(rollout[t]) for t in range(rollout.shape[0])]
+    finite_range = _finite_range(frames_2d)
+    if finite_range is None:
+        warnings.warn(
+            "All selected rollout NPZ frames are non-finite; using fallback display range [0, 1].",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        vmin, vmax = 0.0, 1.0
+    else:
+        vmin, vmax = finite_range
+    if np.isclose(vmin, vmax):
+        vmax = vmin + 1e-6
+
+    rendered_png_bytes: list[bytes] = []
+    for t, frame_2d in enumerate(frames_2d):
+        frame_display = _sanitize_for_display(frame_2d, fill_value=vmin)
+        png_bytes = _render_frame_png(
+            frame_display,
+            vmin=vmin,
+            vmax=vmax,
+            title=f"{field_name} step {t}",
+            fig_width=fig_width,
+            fig_height=fig_height,
+            dpi=dpi,
+            cmap=cmap,
+        )
+        png_path = output_dir / f"{field_name}_step_{t:04d}.png"
+        png_path.write_bytes(png_bytes)
+        rendered_png_bytes.append(png_bytes)
+
+    outputs: dict[str, Any] = {
+        "png_count": len(rendered_png_bytes),
+        "output_dir": str(output_dir),
+    }
+    if not formats:
+        return outputs
+
+    rendered_images = _rendered_images_from_png_bytes(rendered_png_bytes)
+    if "gif" in formats:
+        gif_path = output_dir / f"{field_name}.gif"
+        _write_video(gif_path, rendered_images, fps=fps, speed=speed)
+        outputs["gif_path"] = str(gif_path)
+    if "mp4" in formats:
+        mp4_path = output_dir / f"{field_name}.mp4"
+        _write_video(mp4_path, rendered_images, fps=fps, speed=speed)
+        outputs["mp4_path"] = str(mp4_path)
+    return outputs

@@ -2,7 +2,17 @@
 
 from .cache import CacheLayout, default_cache_layout
 from .config import ResolvedExperimentConfig, load_experiment_config
+from .dump_discovery import _latest_prediction_dump, _latest_walrus_prediction_dump, _matching_reference_dump
 from .rendering import RenderedWalrusConfig, render_walrus_config
+from .rollout_visualization import (
+    _frame_to_2d,
+    _render_frame_png,
+    _trajectory_frames,
+    render_rollout_npz_visualizations,
+    render_video,
+    rollout_visualization_formats,
+    run_post_train_rollout_enabled,
+)
 from .schema import FieldSchema, load_field_schema
 
 __all__ = [
@@ -10,8 +20,18 @@ __all__ = [
     "FieldSchema",
     "RenderedWalrusConfig",
     "ResolvedExperimentConfig",
+    "_frame_to_2d",
+    "_latest_prediction_dump",
+    "_latest_walrus_prediction_dump",
+    "_matching_reference_dump",
+    "_render_frame_png",
+    "_trajectory_frames",
     "default_cache_layout",
     "load_experiment_config",
     "load_field_schema",
     "render_walrus_config",
+    "render_rollout_npz_visualizations",
+    "render_video",
+    "rollout_visualization_formats",
+    "run_post_train_rollout_enabled",
 ]

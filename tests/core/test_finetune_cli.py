@@ -327,3 +327,50 @@ def test_render_config_enables_prediction_dumps_when_pipeline_visuals_requested(
     )
 
     assert rendered.walrus_cfg.trainer.dump_prediction_to_disk is True
+
+
+def test_run_finetune_runs_post_train_rollout_visualizations_when_requested(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    cache_root = _build_cache_fixture()
+    cfg_path = _write_user_config(tmp_path, cache_root)
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["pipeline"] = {
+        "run_post_train_rollout": True,
+        "generate_rollout_visuals_after_train": True,
+        "rollout_visualization_format": "mp4",
+        "visualization_field": "thermal_marker",
+    }
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    calls: dict[str, Any] = {}
+
+    def fake_training(**kwargs):
+        calls["training"] = kwargs
+        return {
+            "model_backend": "walrus",
+            "checkpoint_path": "mock_checkpoint",
+            "manifest_path": "mock_manifest",
+        }
+
+    def fake_rollout(**kwargs):
+        calls["rollout"] = kwargs
+        return {"output_dir": str(tmp_path / "rollout")}
+
+    def fake_render(**kwargs):
+        calls["render"] = kwargs
+        return True
+
+    monkeypatch.setattr(finetune_mod, "run_walrus_training", fake_training)
+    monkeypatch.setattr(finetune_mod, "run_rollout", fake_rollout)
+    monkeypatch.setattr(finetune_mod, "_render_walrus_dump_visualizations", fake_render)
+
+    result = run_finetune(config_path=cfg_path, max_train_steps=1)
+
+    assert "rollout" in calls
+    assert calls["rollout"]["checkpoint_path_override"] == "mock_checkpoint"
+    assert calls["rollout"]["manifest_path_override"] == "mock_manifest"
+    assert calls["render"]["visualization_formats"] == {"mp4"}
+    assert calls["render"]["visualization_field"] == "thermal_marker"
+    assert result["output_dir"] == str(tmp_path / "rollout")

@@ -52,6 +52,30 @@ def test_schema_preserves_walrus_ids_and_appends_arbitrary_fields(tmp_path: Path
     assert schema.field_to_index_map["source_scalar"] == 68
 
 
+def test_schema_allows_missing_constant_field_names(tmp_path: Path):
+    schema_path = tmp_path / "no_constants_schema.yaml"
+    schema_path.write_text(
+        "\n".join(
+            [
+                "schema_version: 1",
+                "field_to_index_map:",
+                "  temperature: 1",
+                "  density: 2",
+                "variable_field_names:",
+                "  - temperature",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    schema = load_field_schema(schema_path)
+    metadata = resolve_channel_metadata_from_schema(schema)
+
+    assert schema.constant_field_names == []
+    assert metadata["constant_field_names"] == []
+    assert metadata["ordered_fields"] == ["temperature"]
+
+
 def test_load_walrus_field_index_map_excludes_walrus_tusk_fields():
     field_map = load_walrus_field_index_map()
 

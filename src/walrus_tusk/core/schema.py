@@ -194,8 +194,6 @@ def load_field_schema(path: str | Path | None = None) -> FieldSchema:
     )
     if not variable_field_names:
         raise ValueError("schema file must define variable_field_names")
-    if not constant_field_names:
-        raise ValueError("schema file must define constant_field_names")
 
     if "field_to_index_map" in payload:
         field_to_index_map = _validate_field_to_index_map(payload["field_to_index_map"])
@@ -267,8 +265,6 @@ def resolve_channel_metadata_from_schema(
         if constant_field_names is None
         else _normalize_name_list(constant_field_names, field_name="constant_field_names")
     )
-    if not resolved_constant_field_names:
-        raise ValueError("constant_field_names must contain at least one channel")
     overlap = set(resolved_variable_field_names) & set(resolved_constant_field_names)
     if overlap:
         raise ValueError(

@@ -8,9 +8,9 @@ from typing import Any, cast
 import numpy as np
 import yaml
 
-from walrus_tusk.cli import run_finetune as finetune_mod
+from walrus_tusk.cli import finetune as finetune_mod
 from walrus_tusk.cli.render_config import render_config
-from walrus_tusk.cli.run_finetune import run_finetune
+from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.core.rendering import render_walrus_config
 
 

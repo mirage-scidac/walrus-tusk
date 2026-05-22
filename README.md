@@ -59,7 +59,7 @@ python -m walrus_tusk.cli.render_config --config path/to/experiment.yaml
 Run the finetune orchestration (specialization packages commonly call into these entrypoints):
 
 ```bash
-python -m walrus_tusk.cli.run_finetune --config path/to/experiment.yaml
+python -m walrus_tusk.cli.finetune --config path/to/experiment.yaml
 ```
 
 Run a rollout from a saved checkpoint/manifest:

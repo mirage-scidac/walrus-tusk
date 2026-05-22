@@ -21,7 +21,7 @@ python -m walrus_tusk.cli.render_config \
 Training uses the same rendering path:
 
 ```bash
-python -m walrus_tusk.cli.run_finetune \
+python -m walrus_tusk.cli.finetune \
   --config examples/generic/experiment_config.yaml
 ```
 

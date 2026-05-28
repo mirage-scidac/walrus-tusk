@@ -14,9 +14,13 @@ authors = [
 dependencies = [
     "omegaconf",
     "pyyaml",
+    "matplotlib",
     # Pulls the latest main branch directly from GitHub
     # "walrus @ git+https://github.com/PolymathicAI/walrus.git",
 ]
+
+[project.scripts]
+walrus-tusk-plot-rollout-fields = "walrus_tusk.cli.plot_rollout_fields:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

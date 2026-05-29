@@ -48,7 +48,40 @@ def _finetune_visualization_source(finetune_result: dict[str, Any]) -> dict[str,
     experiment_dir = manifest.get("experiment_dir")
     if not isinstance(experiment_dir, str) or not experiment_dir:
         return {}
-    return {"output_dir": experiment_dir}
+    return {
+        "manifest_path": str(manifest_path),
+        "output_dir": experiment_dir,
+    }
+
+
+def _visualization_channel_index(
+    *,
+    rollout_result: dict[str, Any],
+    visualization_field: str,
+) -> int:
+    manifest_path_raw = rollout_result.get("manifest_path")
+    if not isinstance(manifest_path_raw, str) or not manifest_path_raw:
+        _log(
+            "Warning: rollout manifest path missing; defaulting visualization to channel 0"
+        )
+        return 0
+
+    manifest_path = Path(manifest_path_raw).expanduser().resolve()
+    manifest = _load_yaml(manifest_path)
+    variable_field_names = manifest.get("variable_field_names")
+    if not isinstance(variable_field_names, list) or not all(
+        isinstance(name, str) for name in variable_field_names
+    ):
+        raise ValueError(
+            "Manifest must include variable_field_names to map "
+            "pipeline.visualization_field to a rollout channel."
+        )
+    if visualization_field not in variable_field_names:
+        raise ValueError(
+            f"Field {visualization_field!r} is not in manifest variable_field_names: "
+            f"{variable_field_names}"
+        )
+    return variable_field_names.index(visualization_field)
 
 
 def _render_walrus_dump_visualizations(
@@ -71,6 +104,10 @@ def _render_walrus_dump_visualizations(
         return False
 
     yref_path = _matching_reference_dump(ypred_path)
+    channel_index = _visualization_channel_index(
+        rollout_result=rollout_result,
+        visualization_field=visualization_field,
+    )
     rendered_any = False
     for fmt in sorted(visualization_formats):
         rendered_path = ypred_path.with_name(
@@ -80,6 +117,7 @@ def _render_walrus_dump_visualizations(
             ypred_path=ypred_path,
             yref_path=yref_path,
             output_path=rendered_path,
+            channel_index=channel_index,
         )
         _log(f"Wrote {fmt.upper()} to {rendered_path}")
         rendered_any = True

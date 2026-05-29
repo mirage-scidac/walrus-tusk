@@ -374,3 +374,41 @@ def test_run_finetune_runs_post_train_rollout_visualizations_when_requested(
     assert calls["render"]["visualization_formats"] == {"mp4"}
     assert calls["render"]["visualization_field"] == "thermal_marker"
     assert result["output_dir"] == str(tmp_path / "rollout")
+
+
+def test_walrus_dump_visualization_uses_manifest_field_channel(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    manifest_path = tmp_path / "walrus_tusk_manifest.yaml"
+    manifest_path.write_text(
+        yaml.safe_dump({"variable_field_names": ["huss", "sic", "sit"]}),
+        encoding="utf-8",
+    )
+    dump_dir = tmp_path / "rollout" / "viz" / "valid" / "full_trajectory_dumps"
+    dump_dir.mkdir(parents=True)
+    ypred_path = dump_dir / "ypred_dataset_valid_epoch1_rank0_0.npy"
+    yref_path = dump_dir / "yref_dataset_valid_epoch1_rank0_0.npy"
+    ypred_path.write_bytes(b"")
+    yref_path.write_bytes(b"")
+    calls: dict[str, Any] = {}
+
+    def fake_render_video(**kwargs):
+        calls["render_video"] = kwargs
+        kwargs["output_path"].write_bytes(b"ok")
+        return kwargs["output_path"]
+
+    monkeypatch.setattr(finetune_mod, "render_video", fake_render_video)
+
+    rendered = finetune_mod._render_walrus_dump_visualizations(
+        rollout_result={
+            "manifest_path": str(manifest_path),
+            "output_dir": str(tmp_path / "rollout"),
+        },
+        visualization_formats={"mp4"},
+        visualization_field="sic",
+    )
+
+    assert rendered is True
+    assert calls["render_video"]["channel_index"] == 1
+    assert calls["render_video"]["output_path"].name.endswith("_sic_comparison.mp4")

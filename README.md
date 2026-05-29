@@ -95,6 +95,40 @@ Notes:
 - The phase-field config that consumes this file is
 	`experiments/260418/configs/phase_field_finetune_steel_horizontal.yaml`.
 
+## Continuing training from a checkpoint
+
+Use `model.resume_checkpoint_path` when you want to continue an existing
+Walrus-Tusk/Walrus training run. This is different from
+`model.walrus_checkpoint_path`, which is for starting from a pretrained
+coalesced checkpoint such as `checkpoints/walrus.pt`.
+
+A resumed training config should point at a Walrus checkpoint directory, usually
+the `last` symlink under the previous run:
+
+```yaml
+model:
+  resume_checkpoint_path: /path/to/outputs/<run>/<experiment>/checkpoints/last
+  prioritize_resume: true
+
+training:
+  max_epochs: 5
+```
+
+Checkpoint directories contain `metadata.pt` and either `full_checkpoint.pt`
+for local/DDP runs or distributed checkpoint metadata for sharded runs. Do not
+point `resume_checkpoint_path` at `full_checkpoint.pt`; point it at the
+directory that contains it.
+
+`training.max_epochs` is the final target epoch, not the number of additional
+epochs to run. For example, if `metadata.pt` records epoch 2 and you want three
+more epochs, set `max_epochs: 5`.
+
+For a true continuation with optimizer state and epoch counter, resume from the
+same run's `checkpoints/last`. If you intentionally want to initialize weights
+from an older `step_N` checkpoint as a fresh fine-tune, set
+`resume_checkpoint_path` to that checkpoint directory and
+`prioritize_resume: false`.
+
 ## Design note
 
 Keep domain-specific code (data converters, field schemas, derived loss/metric implementations, and example notebooks) in separate repositories or packages that depend on `walrus-tusk`. That separation keeps the adapter small and reusable across different research projects.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -68,12 +69,12 @@ def _visualization_channel_index(
 
     manifest_path = Path(manifest_path_raw).expanduser().resolve()
     manifest = _load_yaml(manifest_path)
-    variable_field_names = manifest.get("variable_field_names")
+    variable_field_names = _resolve_dump_field_names(manifest)
     if not isinstance(variable_field_names, list) or not all(
         isinstance(name, str) for name in variable_field_names
     ):
         raise ValueError(
-            "Manifest must include variable_field_names to map "
+            "Manifest or converted dataset must include field names to map "
             "pipeline.visualization_field to a rollout channel."
         )
     if visualization_field not in variable_field_names:
@@ -82,6 +83,51 @@ def _visualization_channel_index(
             f"{variable_field_names}"
         )
     return variable_field_names.index(visualization_field)
+
+
+def _decode_hdf5_attr_string(value: Any) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+
+def _field_names_from_converted_dataset(manifest: dict[str, Any]) -> list[str] | None:
+    converted_root_raw = manifest.get("converted_root")
+    if not isinstance(converted_root_raw, str) or not converted_root_raw:
+        return None
+
+    converted_root = Path(converted_root_raw).expanduser().resolve()
+    candidates: list[Path] = []
+    for split in ("valid", "test", "train"):
+        candidates.extend(sorted((converted_root / "data" / split).glob("*.hdf5")))
+    if not candidates:
+        return None
+
+    try:
+        h5py = import_module("h5py")
+    except ModuleNotFoundError:
+        return None
+
+    variable_names = manifest.get("variable_field_names")
+    if not isinstance(variable_names, list):
+        return None
+    variable_name_set = {str(name) for name in variable_names}
+
+    with h5py.File(candidates[0], "r") as handle:
+        raw_field_names = handle["t0_fields"].attrs.get("field_names")
+        if raw_field_names is None:
+            return None
+        field_names = [_decode_hdf5_attr_string(name) for name in raw_field_names]
+
+    return [name for name in field_names if name in variable_name_set]
+
+
+def _resolve_dump_field_names(manifest: dict[str, Any]) -> list[str] | None:
+    field_names = _field_names_from_converted_dataset(manifest)
+    if field_names:
+        return field_names
+    variable_field_names = manifest.get("variable_field_names")
+    if isinstance(variable_field_names, list):
+        return [str(name) for name in variable_field_names]
+    return None
 
 
 def _render_walrus_dump_visualizations(

@@ -105,3 +105,9 @@ Rendered artifacts are written under `experiment.output_dir / experiment.name`:
 | `restart_config.yaml` | Small resume-oriented walrus-tusk config. |
 | `walrus_tusk_manifest.yaml` | Provenance, schema, paths, and checkpoint metadata. |
 | `finetune_report.json` | Machine-readable run summary. |
+
+
+## Sweep Generation
+
+Hyperparameter sweeps are generated as concrete experiment configs plus a SLURM
+array script. See [sweeps.md](sweeps.md) for the sweep YAML format and CLI usage.

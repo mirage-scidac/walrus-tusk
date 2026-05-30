@@ -56,6 +56,16 @@ Render an effective Walrus config from an experiment spec:
 python -m walrus_tusk.cli.render_config --config path/to/experiment.yaml
 ```
 
+Generate a grid sweep as concrete configs plus a SLURM array script:
+
+```bash
+python -m walrus_tusk.cli.make_sweep \
+  --base-config path/to/experiment.yaml \
+  --sweep-config path/to/hparam_sweep.yaml \
+  --output-dir path/to/sweeps/my_sweep \
+  --working-dir "$PWD"
+```
+
 Run the finetune orchestration (specialization packages commonly call into these entrypoints):
 
 ```bash

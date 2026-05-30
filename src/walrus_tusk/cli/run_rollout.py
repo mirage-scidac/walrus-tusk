@@ -149,15 +149,16 @@ def run_rollout(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     with open_dict(walrus_cfg):
-        walrus_cfg.validation_mode = True
-        walrus_cfg.finetune = True
+        walrus_cfg.validation_mode = True   # limits walrus to validation mode, calls validate() instead of train()
+        walrus_cfg.finetune = True          # forces checkpoint loading
         walrus_cfg.folder_override = str(output_dir)
         checkpoint_dir = _checkpoint_dir_from_path(checkpoint_path)
         _validate_checkpoint_dir(checkpoint_dir)
         walrus_cfg.checkpoint_override = str(checkpoint_dir)
-        walrus_cfg.checkpoint.load_checkpoint_path = str(checkpoint_dir)
+        walrus_cfg.checkpoint.load_checkpoint_path = str(checkpoint_dir)    # forces checkpoint loading
         walrus_cfg.checkpoint.coalesced_checkpoint_path = None
-        walrus_cfg.checkpoint.prioritize_resume = False
+        walrus_cfg.checkpoint.prioritize_resume = False                     # avoid resuming training
+        
         # Update save_dir to the output directory's checkpoints subdirectory
         # to avoid conflicts with the training checkpoint path
         rollout_checkpoint_dir = output_dir / "checkpoints"

@@ -304,12 +304,18 @@ def build_walrus_training_config(
         walrus_cfg.finetune = True
         walrus_cfg.experiment_dir = str(resolved.experiment_dir.parent)
         walrus_cfg.name = str(experiment_cfg.get("experiment", {}).get("name", "walrus_finetune"))
-        walrus_cfg.logger = OmegaConf.create(
-            {
-                "wandb": bool(runtime_cfg.get("wandb", False)),
-                "wandb_project_name": str(runtime_cfg.get("wandb_project_name", "walrus")),
-            }
-        )
+        logger_cfg = {
+            "wandb": bool(runtime_cfg.get("wandb", False)),
+            "wandb_project_name": str(runtime_cfg.get("wandb_project_name", "walrus")),
+        }
+        if runtime_cfg.get("wandb_group") is not None:
+            logger_cfg["wandb_group"] = str(runtime_cfg["wandb_group"])
+        if runtime_cfg.get("wandb_tags") is not None:
+            tags = runtime_cfg["wandb_tags"]
+            if not isinstance(tags, list):
+                raise ValueError("runtime.wandb_tags must be a list")
+            logger_cfg["wandb_tags"] = [str(tag) for tag in tags]
+        walrus_cfg.logger = OmegaConf.create(logger_cfg)
         walrus_cfg.distribution = OmegaConf.create(
             {
                 "distribution_type": distribution,
@@ -569,12 +575,19 @@ def run_walrus_training(
     with _CPUCompatShim() as shim:
         try:
             if rank == 0 and wandb_enabled:
-                walrus_train_module.wandb.init(
-                    project=str(walrus_cfg.logger.wandb_project_name),
-                    group=f"{walrus_cfg.data.wandb_data_name}",
-                    config=config_for_wandb,
-                    name=experiment_name,
-                )
+                wandb_init_kwargs = {
+                    "project": str(walrus_cfg.logger.wandb_project_name),
+                    "group": str(
+                        walrus_cfg.logger.get(
+                            "wandb_group", f"{walrus_cfg.data.wandb_data_name}"
+                        )
+                    ),
+                    "config": config_for_wandb,
+                    "name": experiment_name,
+                }
+                if walrus_cfg.logger.get("wandb_tags") is not None:
+                    wandb_init_kwargs["tags"] = list(walrus_cfg.logger.wandb_tags)
+                walrus_train_module.wandb.init(**wandb_init_kwargs)
             walrus_train_module.train(
                 walrus_cfg,
                 experiment_name,

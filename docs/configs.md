@@ -25,6 +25,7 @@ python -m walrus_tusk.cli.finetune \
   --config examples/generic/experiment_config.yaml
 ```
 
+## Rollout
 Rollout uses a training manifest and checkpoint:
 
 ```bash
@@ -33,6 +34,43 @@ python -m walrus_tusk.cli.run_rollout \
   --checkpoint-path outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last \
   --manifest-path outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
 ```
+
+The standalone rollout config can be minimal. It does not need to duplicate the
+fine-tuning experiment YAML because the manifest points back to the rendered
+Walrus `effective_config.yaml` used for training. `run_rollout` requires a
+checkpoint path and a training manifest, supplied either in `inference` or by CLI
+flags:
+
+```yaml
+inference:
+  checkpoint_path: outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last
+  manifest_path: outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
+```
+
+`manifest_path` may be omitted when `walrus_tusk_manifest.yaml`,
+`walrus_tusk_manifest.yml`, or `walrus_tusk_manifest.json` is next to the
+checkpoint directory or one of its parents. Optional rollout-only settings are:
+
+```yaml
+inference:
+  checkpoint_path: outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last
+  manifest_path: outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
+  output_dir: outputs/walrus_tusk/thermal_demo_finetune/rollout
+  max_rollout_steps: 256
+  generate_rollout_visuals: true
+  rollout_visualization_format: mp4
+  visualization_field: damage
+```
+
+If `output_dir` is omitted, rollout artifacts are written to
+`<manifest experiment_dir>/rollout`. If `max_rollout_steps` is omitted, the
+rollout uses the value from the saved effective Walrus config. Set
+`generate_rollout_visuals: true` to render videos from the new rollout dumps;
+`rollout_visualization_format` may be `gif`, `mp4`, `both`, or `none`, and
+defaults to `mp4` when visualizations are enabled. The equivalent CLI flags
+(`--checkpoint-path`, `--manifest-path`, `--output-dir`, `--max-rollout-steps`,
+`--generate-rollout-visuals`, `--rollout-visualization-format`, and
+`--visualization-field`) override values in the config.
 
 ## Experiment YAML Reference
 

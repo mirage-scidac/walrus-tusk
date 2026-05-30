@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from importlib import import_module
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 import warnings
 
 import numpy as np
+
+from walrus_tusk.core.dump_discovery import (
+    _latest_walrus_prediction_dump,
+    _matching_reference_dump,
+)
 
 
 def rollout_visualization_formats(pipeline_cfg: dict[str, Any]) -> set[str]:
@@ -38,6 +44,83 @@ def run_post_train_rollout_enabled(pipeline_cfg: dict[str, Any]) -> bool:
     if "run_post_train_rollout" in pipeline_cfg:
         return bool(pipeline_cfg["run_post_train_rollout"])
     return bool(pipeline_cfg.get("run_rollout_after_train", False))
+
+
+def _decode_hdf5_attr_string(value: Any) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+
+def _field_names_from_converted_dataset(manifest: dict[str, Any]) -> list[str] | None:
+    converted_root_raw = manifest.get("converted_root")
+    if not isinstance(converted_root_raw, str) or not converted_root_raw:
+        return None
+
+    converted_root = Path(converted_root_raw).expanduser().resolve()
+    candidates: list[Path] = []
+    for split in ("valid", "test", "train"):
+        candidates.extend(sorted((converted_root / "data" / split).glob("*.hdf5")))
+    if not candidates:
+        return None
+
+    try:
+        h5py = import_module("h5py")
+    except ModuleNotFoundError:
+        return None
+
+    variable_names = manifest.get("variable_field_names")
+    if not isinstance(variable_names, list):
+        return None
+    variable_name_set = {str(name) for name in variable_names}
+
+    with h5py.File(candidates[0], "r") as handle:
+        raw_field_names = handle["t0_fields"].attrs.get("field_names")
+        if raw_field_names is None:
+            return None
+        field_names = [_decode_hdf5_attr_string(name) for name in raw_field_names]
+
+    return [name for name in field_names if name in variable_name_set]
+
+
+def resolve_dump_field_names(manifest: dict[str, Any]) -> list[str] | None:
+    field_names = _field_names_from_converted_dataset(manifest)
+    if field_names:
+        return field_names
+    variable_field_names = manifest.get("variable_field_names")
+    if isinstance(variable_field_names, list):
+        return [str(name) for name in variable_field_names]
+    return None
+
+
+def visualization_channel_index(
+    *,
+    manifest: dict[str, Any] | None,
+    visualization_field: str,
+    default_channel_on_missing_fields: bool = False,
+    log: Callable[[str], None] | None = None,
+) -> int:
+    if manifest is None:
+        if log is not None:
+            log("Warning: rollout manifest missing; defaulting visualization to channel 0")
+        return 0
+
+    variable_field_names = resolve_dump_field_names(manifest)
+    if not isinstance(variable_field_names, list) or not all(
+        isinstance(name, str) for name in variable_field_names
+    ):
+        if default_channel_on_missing_fields:
+            if log is not None:
+                log("Warning: manifest field names missing; defaulting visualization to channel 0")
+            return 0
+        raise ValueError(
+            "Manifest or converted dataset must include field names to map "
+            "the visualization field to a rollout channel."
+        )
+    if visualization_field not in variable_field_names:
+        raise ValueError(
+            f"Field {visualization_field!r} is not in manifest variable_field_names: "
+            f"{variable_field_names}"
+        )
+    return variable_field_names.index(visualization_field)
 
 
 def _frame_to_2d(frame: np.ndarray) -> np.ndarray:
@@ -323,6 +406,50 @@ def render_video(
     rendered_images = _rendered_images_from_png_bytes(rendered_png_bytes)
     _write_video(output_path, rendered_images, fps=fps, speed=speed)
     return output_path
+
+
+def render_walrus_dump_visualizations(
+    *,
+    output_dir: Path,
+    manifest: dict[str, Any] | None,
+    visualization_formats: set[str],
+    visualization_field: str,
+    default_channel_on_missing_fields: bool = False,
+    log: Callable[[str], None] | None = None,
+) -> list[Path]:
+    if not visualization_formats:
+        if log is not None:
+            log("no rollout visualization format requested")
+        return []
+
+    ypred_path = _latest_walrus_prediction_dump(output_dir)
+    if ypred_path is None:
+        if log is not None:
+            log("Warning: no Walrus ypred_*.npy dumps found under rollout output, visualization skipped")
+        return []
+
+    yref_path = _matching_reference_dump(ypred_path)
+    channel_index = visualization_channel_index(
+        manifest=manifest,
+        visualization_field=visualization_field,
+        default_channel_on_missing_fields=default_channel_on_missing_fields,
+        log=log,
+    )
+    rendered_paths: list[Path] = []
+    for fmt in sorted(visualization_formats):
+        rendered_path = ypred_path.with_name(
+            f"{ypred_path.stem}_{visualization_field}_comparison.{fmt}"
+        )
+        render_video(
+            ypred_path=ypred_path,
+            yref_path=yref_path,
+            output_path=rendered_path,
+            channel_index=channel_index,
+        )
+        if log is not None:
+            log(f"Wrote {fmt.upper()} to {rendered_path}")
+        rendered_paths.append(rendered_path)
+    return rendered_paths
 
 
 def render_rollout_npz_visualizations(

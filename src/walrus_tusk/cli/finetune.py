@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import argparse
-from importlib import import_module
 from pathlib import Path
 from typing import Any
 
 from walrus_tusk.core.rendering import render_walrus_config
 from walrus_tusk.core.config import _load_yaml
-from walrus_tusk.core.dump_discovery import _latest_walrus_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.rollout_visualization import (
+    render_walrus_dump_visualizations,
     render_rollout_npz_visualizations,
-    render_video,
     rollout_visualization_formats,
     run_post_train_rollout_enabled,
 )
@@ -55,81 +53,6 @@ def _finetune_visualization_source(finetune_result: dict[str, Any]) -> dict[str,
     }
 
 
-def _visualization_channel_index(
-    *,
-    rollout_result: dict[str, Any],
-    visualization_field: str,
-) -> int:
-    manifest_path_raw = rollout_result.get("manifest_path")
-    if not isinstance(manifest_path_raw, str) or not manifest_path_raw:
-        _log(
-            "Warning: rollout manifest path missing; defaulting visualization to channel 0"
-        )
-        return 0
-
-    manifest_path = Path(manifest_path_raw).expanduser().resolve()
-    manifest = _load_yaml(manifest_path)
-    variable_field_names = _resolve_dump_field_names(manifest)
-    if not isinstance(variable_field_names, list) or not all(
-        isinstance(name, str) for name in variable_field_names
-    ):
-        raise ValueError(
-            "Manifest or converted dataset must include field names to map "
-            "pipeline.visualization_field to a rollout channel."
-        )
-    if visualization_field not in variable_field_names:
-        raise ValueError(
-            f"Field {visualization_field!r} is not in manifest variable_field_names: "
-            f"{variable_field_names}"
-        )
-    return variable_field_names.index(visualization_field)
-
-
-def _decode_hdf5_attr_string(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
-
-
-def _field_names_from_converted_dataset(manifest: dict[str, Any]) -> list[str] | None:
-    converted_root_raw = manifest.get("converted_root")
-    if not isinstance(converted_root_raw, str) or not converted_root_raw:
-        return None
-
-    converted_root = Path(converted_root_raw).expanduser().resolve()
-    candidates: list[Path] = []
-    for split in ("valid", "test", "train"):
-        candidates.extend(sorted((converted_root / "data" / split).glob("*.hdf5")))
-    if not candidates:
-        return None
-
-    try:
-        h5py = import_module("h5py")
-    except ModuleNotFoundError:
-        return None
-
-    variable_names = manifest.get("variable_field_names")
-    if not isinstance(variable_names, list):
-        return None
-    variable_name_set = {str(name) for name in variable_names}
-
-    with h5py.File(candidates[0], "r") as handle:
-        raw_field_names = handle["t0_fields"].attrs.get("field_names")
-        if raw_field_names is None:
-            return None
-        field_names = [_decode_hdf5_attr_string(name) for name in raw_field_names]
-
-    return [name for name in field_names if name in variable_name_set]
-
-
-def _resolve_dump_field_names(manifest: dict[str, Any]) -> list[str] | None:
-    field_names = _field_names_from_converted_dataset(manifest)
-    if field_names:
-        return field_names
-    variable_field_names = manifest.get("variable_field_names")
-    if isinstance(variable_field_names, list):
-        return [str(name) for name in variable_field_names]
-    return None
-
-
 def _render_walrus_dump_visualizations(
     *,
     rollout_result: dict[str, Any],
@@ -142,32 +65,19 @@ def _render_walrus_dump_visualizations(
         return False
 
     output_dir = Path(output_dir_raw).expanduser().resolve()
-    ypred_path = _latest_walrus_prediction_dump(output_dir)
-    if ypred_path is None:
-        _log(
-            "Warning: no Walrus ypred_*.npy dumps found under rollout output, visualization skipped"
+    manifest_path_raw = rollout_result.get("manifest_path")
+    manifest = None
+    if isinstance(manifest_path_raw, str) and manifest_path_raw:
+        manifest = _load_yaml(Path(manifest_path_raw).expanduser().resolve())
+    return bool(
+        render_walrus_dump_visualizations(
+            output_dir=output_dir,
+            manifest=manifest,
+            visualization_formats=visualization_formats,
+            visualization_field=visualization_field,
+            log=_log,
         )
-        return False
-
-    yref_path = _matching_reference_dump(ypred_path)
-    channel_index = _visualization_channel_index(
-        rollout_result=rollout_result,
-        visualization_field=visualization_field,
     )
-    rendered_any = False
-    for fmt in sorted(visualization_formats):
-        rendered_path = ypred_path.with_name(
-            f"{ypred_path.stem}_{visualization_field}_comparison.{fmt}"
-        )
-        render_video(
-            ypred_path=ypred_path,
-            yref_path=yref_path,
-            output_path=rendered_path,
-            channel_index=channel_index,
-        )
-        _log(f"Wrote {fmt.upper()} to {rendered_path}")
-        rendered_any = True
-    return rendered_any
 
 
 def build_parser() -> argparse.ArgumentParser:

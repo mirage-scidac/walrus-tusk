@@ -10,8 +10,10 @@ from .rollout_visualization import (
     _trajectory_frames,
     render_rollout_npz_visualizations,
     render_video,
+    render_walrus_dump_visualizations,
     rollout_visualization_formats,
     run_post_train_rollout_enabled,
+    visualization_channel_index,
 )
 from .schema import FieldSchema, load_field_schema
 
@@ -32,6 +34,8 @@ __all__ = [
     "render_walrus_config",
     "render_rollout_npz_visualizations",
     "render_video",
+    "render_walrus_dump_visualizations",
     "rollout_visualization_formats",
     "run_post_train_rollout_enabled",
+    "visualization_channel_index",
 ]

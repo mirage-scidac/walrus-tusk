@@ -11,6 +11,7 @@ import yaml
 from walrus_tusk.cli import finetune as finetune_mod
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.finetune import run_finetune
+from walrus_tusk.core import rollout_visualization as viz_mod
 from walrus_tusk.core.rendering import render_walrus_config
 
 
@@ -398,7 +399,7 @@ def test_walrus_dump_visualization_uses_manifest_field_channel(
         kwargs["output_path"].write_bytes(b"ok")
         return kwargs["output_path"]
 
-    monkeypatch.setattr(finetune_mod, "render_video", fake_render_video)
+    monkeypatch.setattr(viz_mod, "render_video", fake_render_video)
 
     rendered = finetune_mod._render_walrus_dump_visualizations(
         rollout_result={
@@ -449,7 +450,7 @@ def test_walrus_dump_visualization_prefers_converted_dataset_field_order(
         kwargs["output_path"].write_bytes(b"ok")
         return kwargs["output_path"]
 
-    monkeypatch.setattr(finetune_mod, "render_video", fake_render_video)
+    monkeypatch.setattr(viz_mod, "render_video", fake_render_video)
 
     rendered = finetune_mod._render_walrus_dump_visualizations(
         rollout_result={

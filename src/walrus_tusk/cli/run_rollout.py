@@ -9,7 +9,16 @@ from typing import Any
 from omegaconf import DictConfig, OmegaConf, open_dict
 import torch
 
+from walrus_tusk.core.rollout_visualization import (
+    render_walrus_dump_visualizations,
+    rollout_visualization_formats,
+)
+
 import walrus.train as walrus_train_module
+
+
+def _log(message: str) -> None:
+    print(f"[rollout] {message}", flush=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,6 +28,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--manifest-path", "--training-manifest-path", dest="manifest_path", default=None)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--max-rollout-steps", type=int, default=None)
+    parser.add_argument(
+        "--generate-rollout-visuals",
+        action="store_true",
+        help="Render videos from the rollout prediction dumps after validation.",
+    )
+    parser.add_argument(
+        "--rollout-visualization-format",
+        choices=["none", "gif", "mp4", "both"],
+        default=None,
+        help="Video format to render when rollout visualizations are enabled.",
+    )
+    parser.add_argument(
+        "--visualization-field",
+        default=None,
+        help="Manifest variable field to visualize. Defaults to inference.visualization_field or damage.",
+    )
     return parser
 
 
@@ -45,6 +70,14 @@ def _load_manifest(path: Path) -> dict[str, Any]:
     return data
 
 
+def _inference_config(config_path: Path) -> dict[str, Any]:
+    cfg = _load_yaml(config_path)
+    inference_cfg = cfg.get("inference", {})
+    if not isinstance(inference_cfg, dict):
+        return {}
+    return inference_cfg
+
+
 def _find_manifest(checkpoint_path: Path) -> Path | None:
     roots = [checkpoint_path if checkpoint_path.is_dir() else checkpoint_path.parent]
     roots.extend(checkpoint_path.resolve().parents)
@@ -68,10 +101,7 @@ def _resolve_inputs(
     output_dir_override: str | None,
     max_rollout_steps_override: int | None,
 ) -> tuple[Path, Path, Path | None, int | None]:
-    cfg = _load_yaml(config_path)
-    inference_cfg = cfg.get("inference", {})
-    if not isinstance(inference_cfg, dict):
-        inference_cfg = {}
+    inference_cfg = _inference_config(config_path)
     checkpoint_raw = checkpoint_path_override or inference_cfg.get("checkpoint_path")
     if not isinstance(checkpoint_raw, str) or not checkpoint_raw:
         raise ValueError("Rollout requires --checkpoint-path or inference.checkpoint_path")
@@ -91,6 +121,35 @@ def _resolve_inputs(
         output_dir,
         int(max_rollout_steps) if max_rollout_steps is not None else None,
     )
+
+
+def _generate_visualizations_enabled(
+    *,
+    inference_cfg: dict[str, Any],
+    generate_visuals_override: bool | None,
+) -> bool:
+    if generate_visuals_override is not None:
+        return generate_visuals_override
+    if "generate_rollout_visuals" in inference_cfg:
+        return bool(inference_cfg["generate_rollout_visuals"])
+    return bool(inference_cfg.get("generate_visualizations", False))
+
+
+def _visualization_config(
+    *,
+    inference_cfg: dict[str, Any],
+    format_override: str | None,
+    field_override: str | None,
+    generate_visualizations: bool,
+) -> tuple[set[str], str]:
+    field = field_override or inference_cfg.get("visualization_field") or "damage"
+    if not generate_visualizations:
+        return set(), str(field)
+    raw_format = format_override or inference_cfg.get("rollout_visualization_format")
+    if raw_format is None:
+        raw_format = "mp4"
+    formats = rollout_visualization_formats({"rollout_visualization_format": raw_format})
+    return formats, str(field)
 
 
 def _checkpoint_dir_from_path(checkpoint_path: Path) -> Path:
@@ -121,8 +180,22 @@ def run_rollout(
     manifest_path_override: str | None = None,
     output_dir_override: str | None = None,
     max_rollout_steps_override: int | None = None,
+    generate_visuals_override: bool | None = None,
+    rollout_visualization_format_override: str | None = None,
+    visualization_field_override: str | None = None,
     **_unused: Any,
 ) -> dict[str, Any]:
+    inference_cfg = _inference_config(config_path)
+    generate_visualizations = _generate_visualizations_enabled(
+        inference_cfg=inference_cfg,
+        generate_visuals_override=generate_visuals_override,
+    )
+    visualization_formats, visualization_field = _visualization_config(
+        inference_cfg=inference_cfg,
+        format_override=rollout_visualization_format_override,
+        field_override=visualization_field_override,
+        generate_visualizations=generate_visualizations,
+    )
     checkpoint_path, manifest_path, output_dir, max_rollout_steps = _resolve_inputs(
         config_path=config_path,
         checkpoint_path_override=checkpoint_path_override,
@@ -145,7 +218,7 @@ def run_rollout(
     if output_dir is None:
         output_dir = Path(str(manifest.get("experiment_dir", checkpoint_path.parent))).resolve() / "rollout"
     if requested_outputs:
-        print(f"[rollout] requested return_fields from manifest: {requested_outputs}", flush=True)
+        _log(f"requested return_fields from manifest: {requested_outputs}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     with open_dict(walrus_cfg):
@@ -158,7 +231,9 @@ def run_rollout(
         walrus_cfg.checkpoint.load_checkpoint_path = str(checkpoint_dir)    # forces checkpoint loading
         walrus_cfg.checkpoint.coalesced_checkpoint_path = None
         walrus_cfg.checkpoint.prioritize_resume = False                     # avoid resuming training
-        
+        if generate_visualizations:
+            walrus_cfg.trainer.dump_prediction_to_disk = True
+
         # Update save_dir to the output directory's checkpoints subdirectory
         # to avoid conflicts with the training checkpoint path
         rollout_checkpoint_dir = output_dir / "checkpoints"
@@ -182,7 +257,7 @@ def run_rollout(
         viz_folder,
         old_field_index_map,
     ) = walrus_train_module.configure_experiment(walrus_cfg, rank, is_distributed)
-    
+
     # After configure_experiment, update checkpoint save_dir to avoid file conflicts
     # configure_experiment may have modified the checkpoint config, so we override it here
     with open_dict(walrus_cfg):
@@ -226,13 +301,31 @@ def run_rollout(
     finally:
         if rank == 0 and wandb_enabled:
             walrus_train_module.wandb.finish()
-    return {
+
+    rendered_visualizations: list[Path] = []
+    if rank == 0 and generate_visualizations:
+        try:
+            rendered_visualizations = render_walrus_dump_visualizations(
+                output_dir=output_dir,
+                manifest=manifest,
+                visualization_formats=visualization_formats,
+                visualization_field=visualization_field,
+                default_channel_on_missing_fields=True,
+                log=_log,
+            )
+        except (FileNotFoundError, OSError, RuntimeError, ValueError, IndexError) as exc:
+            _log(f"Warning: visualization failed: {exc}")
+
+    result = {
         "checkpoint_path": str(checkpoint_path),
         "manifest_path": str(manifest_path),
         "effective_config_path": str(effective_config),
         "output_dir": str(output_dir),
         "max_rollout_steps": max_rollout_steps,
     }
+    if rendered_visualizations:
+        result["visualization_paths"] = [str(path) for path in rendered_visualizations]
+    return result
 
 
 def main() -> None:
@@ -243,6 +336,9 @@ def main() -> None:
         manifest_path_override=args.manifest_path,
         output_dir_override=args.output_dir,
         max_rollout_steps_override=args.max_rollout_steps,
+        generate_visuals_override=True if args.generate_rollout_visuals else None,
+        rollout_visualization_format_override=args.rollout_visualization_format,
+        visualization_field_override=args.visualization_field,
     )
     print("Rollout validation complete")
     for key, value in result.items():

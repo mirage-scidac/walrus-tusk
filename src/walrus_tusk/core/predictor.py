@@ -73,14 +73,32 @@ def _find_manifest(checkpoint_path: Path) -> Path | None:
     return None
 
 
-def _field_indices_from_manifest(manifest: dict[str, Any]) -> torch.Tensor:
-    field_to_index = manifest.get("field_to_index_map")
-    variable = manifest.get("variable_field_names") or []
-    constant = manifest.get("constant_field_names") or []
+def _field_indices_from_config(cfg: DictConfig) -> torch.Tensor:
+    field_to_index = cfg.get("data", {}).get("field_index_map_override")
     if not isinstance(field_to_index, dict):
-        raise ValueError("Manifest must include field_to_index_map for predictor input.")
-    names = [*variable, *constant]
+        field_to_index = OmegaConf.to_container(field_to_index, resolve=True) if field_to_index is not None else None
+    if not isinstance(field_to_index, dict) or not field_to_index:
+        raise ValueError("Effective config data.field_index_map_override is required for predictor input.")
+    names = [*_variable_field_names(cfg), *_constant_field_names(cfg)]
     return torch.tensor([int(field_to_index[name]) for name in names], dtype=torch.long)
+
+
+def _names_from_effective_config(cfg: DictConfig, key: str) -> tuple[str, ...]:
+    names = cfg.get("walrus_tusk", {}).get(key) or cfg.get("data", {}).get(key) or []
+    if not names:
+        return ()
+    return tuple(str(name) for name in names)
+
+
+def _variable_field_names(cfg: DictConfig) -> tuple[str, ...]:
+    names = _names_from_effective_config(cfg, "variable_field_names")
+    if not names:
+        raise ValueError("Effective config must define walrus_tusk.variable_field_names or data.variable_field_names.")
+    return names
+
+
+def _constant_field_names(cfg: DictConfig) -> tuple[str, ...]:
+    return _names_from_effective_config(cfg, "constant_field_names")
 
 
 def _device_from_arg(device: str | torch.device | None) -> torch.device:
@@ -170,7 +188,6 @@ def export_model_bundle(
         "dataset_id": manifest.get("dataset_id"),
         "variable_field_names": manifest.get("variable_field_names"),
         "constant_field_names": manifest.get("constant_field_names"),
-        "return_fields": (manifest.get("outputs") or {}).get("return_fields"),
     }
     _write_yaml(root / "model_card.yaml", model_card)
     return ModelBundle(
@@ -314,8 +331,8 @@ class WalrusPredictor:
     ) -> Any:
         if metadata is not None:
             return metadata
-        variable = tuple(self.manifest.get("variable_field_names") or [])
-        constant = tuple(self.manifest.get("constant_field_names") or [])
+        variable = _variable_field_names(self.cfg)
+        constant = _constant_field_names(self.cfg)
         if not variable:
             raise ValueError("metadata is required when manifest has no variable_field_names.")
         spatial_resolution = tuple(int(v) for v in input_fields.shape[2:-1])
@@ -357,7 +374,7 @@ class WalrusPredictor:
             "field_indices": (
                 torch.as_tensor(field_indices, dtype=torch.long)
                 if field_indices is not None
-                else _field_indices_from_manifest(self.manifest)
+                else _field_indices_from_config(self.cfg)
             ),
             "boundary_conditions": torch.as_tensor(
                 boundary_conditions
@@ -412,7 +429,7 @@ class WalrusPredictor:
             )
         with torch.inference_mode():
             y_pred = self._rollout_tensor(batch, steps)
-        variable_names = tuple(self.manifest.get("variable_field_names") or [])
+        variable_names = _variable_field_names(self.cfg)
         fields_to_return = resolve_return_fields(return_fields, variable_field_names=variable_names)
         field_outputs: dict[str, Any] = {}
         for name in fields_to_return:

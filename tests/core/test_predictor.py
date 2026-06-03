@@ -43,6 +43,12 @@ def _write_bundle_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
         "data": {
             "wandb_data_name": "unit_dataset",
             "field_index_map_override": {"damage": 0, "density": 1, "g_c": 2},
+            "variable_field_names": ["damage"],
+            "constant_field_names": ["density", "g_c"],
+        },
+        "walrus_tusk": {
+            "variable_field_names": ["damage"],
+            "constant_field_names": ["density", "g_c"],
         },
     }
     OmegaConf.save(OmegaConf.create(cfg), effective_config)

@@ -145,6 +145,8 @@ def test_run_finetune_dry_run_writes_artifact_contract(tmp_path: Path) -> None:
     assert Path(result["manifest_path"]).exists()
     effective_cfg = yaml.safe_load(Path(result["effective_config_path"]).read_text(encoding="utf-8"))
     assert effective_cfg["data"]["field_index_map_override"]["thermal_marker"] == 67
+    assert effective_cfg["data"]["variable_field_names"] == ["thermal_marker"]
+    assert effective_cfg["walrus_tusk"]["variable_field_names"] == ["thermal_marker"]
     assert "field_to_index_map" not in effective_cfg["walrus_tusk"]
     manifest_payload = yaml.safe_load(Path(result["manifest_path"]).read_text(encoding="utf-8"))
     assert manifest_payload["field_to_index_map"]["thermal_marker"] == 67
@@ -377,13 +379,18 @@ def test_run_finetune_runs_post_train_rollout_visualizations_when_requested(
     assert result["output_dir"] == str(tmp_path / "rollout")
 
 
-def test_walrus_dump_visualization_uses_manifest_field_channel(
+def test_walrus_dump_visualization_uses_effective_config_field_channel(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     manifest_path = tmp_path / "walrus_tusk_manifest.yaml"
+    effective_config_path = tmp_path / "effective_config.yaml"
+    effective_config_path.write_text(
+        yaml.safe_dump({"walrus_tusk": {"variable_field_names": ["huss", "sic", "sit"]}}),
+        encoding="utf-8",
+    )
     manifest_path.write_text(
-        yaml.safe_dump({"variable_field_names": ["huss", "sic", "sit"]}),
+        yaml.safe_dump({"effective_config_path": str(effective_config_path)}),
         encoding="utf-8",
     )
     dump_dir = tmp_path / "rollout" / "viz" / "valid" / "full_trajectory_dumps"
@@ -415,23 +422,20 @@ def test_walrus_dump_visualization_uses_manifest_field_channel(
     assert calls["render_video"]["output_path"].name.endswith("_sic_comparison.mp4")
 
 
-def test_walrus_dump_visualization_prefers_converted_dataset_field_order(
+def test_walrus_dump_visualization_ignores_manifest_field_order(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    h5py = import_module("h5py")
-    converted_root = tmp_path / "cache" / "iceflow"
-    valid_dir = converted_root / "data" / "valid"
-    valid_dir.mkdir(parents=True)
-    with h5py.File(valid_dir / "sample_0000000.hdf5", "w") as handle:
-        t0_fields = handle.create_group("t0_fields")
-        t0_fields.attrs["field_names"] = ["huss", "rhus", "sit", "sic", "mask"]
-
+    effective_config_path = tmp_path / "effective_config.yaml"
+    effective_config_path.write_text(
+        yaml.safe_dump({"walrus_tusk": {"variable_field_names": ["huss", "rhus", "sit", "sic"]}}),
+        encoding="utf-8",
+    )
     manifest_path = tmp_path / "walrus_tusk_manifest.yaml"
     manifest_path.write_text(
         yaml.safe_dump(
             {
-                "converted_root": str(converted_root),
+                "effective_config_path": str(effective_config_path),
                 "variable_field_names": ["huss", "rhus", "sic", "sit"],
             }
         ),
@@ -463,3 +467,4 @@ def test_walrus_dump_visualization_prefers_converted_dataset_field_order(
 
     assert rendered is True
     assert calls["render_video"]["channel_index"] == 3
+

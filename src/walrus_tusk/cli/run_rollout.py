@@ -204,11 +204,6 @@ def run_rollout(
         max_rollout_steps_override=max_rollout_steps_override,
     )
     manifest = _load_manifest(manifest_path)
-    requested_outputs = None
-    try:
-        requested_outputs = manifest.get("outputs", {}).get("return_fields")
-    except Exception:
-        requested_outputs = None
     effective_config = manifest.get("effective_config_path") or manifest.get("walrus_config_path")
     if not isinstance(effective_config, str) or not effective_config:
         raise ValueError("Manifest must include effective_config_path or walrus_config_path")
@@ -217,8 +212,6 @@ def run_rollout(
         raise ValueError(f"Expected Walrus DictConfig at {effective_config}")
     if output_dir is None:
         output_dir = Path(str(manifest.get("experiment_dir", checkpoint_path.parent))).resolve() / "rollout"
-    if requested_outputs:
-        _log(f"requested return_fields from manifest: {requested_outputs}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     with open_dict(walrus_cfg):
@@ -310,7 +303,6 @@ def run_rollout(
                 manifest=manifest,
                 visualization_formats=visualization_formats,
                 visualization_field=visualization_field,
-                default_channel_on_missing_fields=True,
                 log=_log,
             )
         except (FileNotFoundError, OSError, RuntimeError, ValueError, IndexError) as exc:

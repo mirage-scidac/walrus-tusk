@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from importlib import import_module
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable
@@ -46,49 +45,36 @@ def run_post_train_rollout_enabled(pipeline_cfg: dict[str, Any]) -> bool:
     return bool(pipeline_cfg.get("run_rollout_after_train", False))
 
 
-def _decode_hdf5_attr_string(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
-
-
-def _field_names_from_converted_dataset(manifest: dict[str, Any]) -> list[str] | None:
-    converted_root_raw = manifest.get("converted_root")
-    if not isinstance(converted_root_raw, str) or not converted_root_raw:
-        return None
-
-    converted_root = Path(converted_root_raw).expanduser().resolve()
-    candidates: list[Path] = []
-    for split in ("valid", "test", "train"):
-        candidates.extend(sorted((converted_root / "data" / split).glob("*.hdf5")))
-    if not candidates:
-        return None
-
+def _load_yaml(path: Path) -> dict[str, Any]:
     try:
-        h5py = import_module("h5py")
-    except ModuleNotFoundError:
-        return None
-
-    variable_names = manifest.get("variable_field_names")
-    if not isinstance(variable_names, list):
-        return None
-    variable_name_set = {str(name) for name in variable_names}
-
-    with h5py.File(candidates[0], "r") as handle:
-        raw_field_names = handle["t0_fields"].attrs.get("field_names")
-        if raw_field_names is None:
-            return None
-        field_names = [_decode_hdf5_attr_string(name) for name in raw_field_names]
-
-    return [name for name in field_names if name in variable_name_set]
+        import yaml  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("PyYAML is required for rollout visualization.") from exc
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"Expected mapping at root of {path}")
+    return payload
 
 
-def resolve_dump_field_names(manifest: dict[str, Any]) -> list[str] | None:
-    field_names = _field_names_from_converted_dataset(manifest)
-    if field_names:
-        return field_names
-    variable_field_names = manifest.get("variable_field_names")
-    if isinstance(variable_field_names, list):
-        return [str(name) for name in variable_field_names]
-    return None
+def _effective_config_path_from_manifest(manifest: dict[str, Any]) -> Path:
+    raw_path = manifest.get("effective_config_path") or manifest.get("effective_walrus_config_path")
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ValueError("Manifest must include effective_config_path or effective_walrus_config_path.")
+    path = Path(raw_path).expanduser().resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"Effective config path does not exist: {path}")
+    return path
+
+
+def resolve_dump_field_names(manifest: dict[str, Any]) -> list[str]:
+    effective_config = _load_yaml(_effective_config_path_from_manifest(manifest))
+    walrus_tusk_cfg = effective_config.get("walrus_tusk")
+    if not isinstance(walrus_tusk_cfg, dict):
+        raise ValueError("Effective config must include walrus_tusk metadata.")
+    field_names = walrus_tusk_cfg.get("variable_field_names")
+    if not isinstance(field_names, list) or not all(isinstance(name, str) for name in field_names):
+        raise ValueError("Effective config walrus_tusk.variable_field_names must define rollout channel order.")
+    return [str(name) for name in field_names]
 
 
 def visualization_channel_index(
@@ -99,25 +85,14 @@ def visualization_channel_index(
     log: Callable[[str], None] | None = None,
 ) -> int:
     if manifest is None:
-        if log is not None:
-            log("Warning: rollout manifest missing; defaulting visualization to channel 0")
-        return 0
+        raise ValueError("Rollout visualization requires a manifest with an effective_config_path.")
+    if default_channel_on_missing_fields and log is not None:
+        log("Ignoring deprecated default_channel_on_missing_fields=True; channel order is required.")
 
     variable_field_names = resolve_dump_field_names(manifest)
-    if not isinstance(variable_field_names, list) or not all(
-        isinstance(name, str) for name in variable_field_names
-    ):
-        if default_channel_on_missing_fields:
-            if log is not None:
-                log("Warning: manifest field names missing; defaulting visualization to channel 0")
-            return 0
-        raise ValueError(
-            "Manifest or converted dataset must include field names to map "
-            "the visualization field to a rollout channel."
-        )
     if visualization_field not in variable_field_names:
         raise ValueError(
-            f"Field {visualization_field!r} is not in manifest variable_field_names: "
+            f"Field {visualization_field!r} is not in effective config variable_field_names: "
             f"{variable_field_names}"
         )
     return variable_field_names.index(visualization_field)

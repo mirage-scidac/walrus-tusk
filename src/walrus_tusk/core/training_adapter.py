@@ -293,6 +293,11 @@ def build_walrus_training_config(
 
     with open_dict(walrus_cfg):
         walrus_cfg.data = OmegaConf.create(data_cfg)
+        walrus_cfg.data.variable_field_names = list(metadata["variable_field_names"])
+        walrus_cfg.data.constant_field_names = list(metadata["constant_field_names"])
+        walrus_cfg.data.ordered_field_names = (
+            list(metadata["variable_field_names"]) + list(metadata["constant_field_names"])
+        )
         walrus_cfg.data_workers = metadata["data_workers"]
         walrus_cfg.automatic_setup = True
         walrus_cfg.auto_resume = bool(model_cfg.get("auto_resume", False))
@@ -419,11 +424,7 @@ def _manifest_payload(
         else 0,
         "steps_completed": None,
         "cpu_compat_shim_enabled": cpu_compat_shim_enabled,
-        # Include adapter metadata and optional outputs.return_fields from user config
         **adapter_metadata,
-        "outputs": {
-            "return_fields": (resolved.experiment_cfg.get("outputs", {}) or {}).get("return_fields")
-        },
     }
 
 

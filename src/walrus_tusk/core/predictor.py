@@ -116,7 +116,42 @@ def _boundary_conditions_from_metadata(metadata: Any) -> list[list[int]]:
     names = getattr(metadata, "boundary_condition_types", None) or []
     if not names:
         names = ["OPEN"] * int(getattr(metadata, "n_spatial_dims", 0))
-    return [[int(BoundaryCondition[str(name).upper()].value)] for name in names]
+    return [
+        [int(BoundaryCondition[str(name).upper()].value)] * 2
+        for name in names
+    ]
+
+
+def _boundary_conditions_tensor(
+    boundary_conditions: Any,
+    *,
+    n_spatial_dims: int,
+) -> torch.Tensor:
+    bcs = torch.as_tensor(boundary_conditions, dtype=torch.long)
+    if bcs.ndim == 0:
+        bcs = bcs.reshape(1, 1).repeat(n_spatial_dims, 2)
+    elif bcs.ndim == 1:
+        if bcs.shape[0] == 1 and n_spatial_dims != 1:
+            bcs = bcs.repeat(n_spatial_dims)
+        bcs = bcs[:, None]
+    if bcs.ndim != 2:
+        raise ValueError(
+            "boundary_conditions must have shape (n_spatial_dims,), "
+            "(n_spatial_dims, 1), or (n_spatial_dims, 2)."
+        )
+    if bcs.shape[0] != n_spatial_dims:
+        raise ValueError(
+            "boundary_conditions first dimension must match metadata.n_spatial_dims: "
+            f"{bcs.shape[0]} != {n_spatial_dims}"
+        )
+    if bcs.shape[1] == 1:
+        bcs = bcs.repeat(1, 2)
+    elif bcs.shape[1] != 2:
+        raise ValueError(
+            "boundary_conditions second dimension must be 1 or 2 "
+            f"(got {bcs.shape[1]})."
+        )
+    return bcs
 
 
 @dataclass(frozen=True)
@@ -427,6 +462,12 @@ class WalrusPredictor:
             else None
         )
         meta = self._metadata_from_inputs(x, constants, metadata)
+        n_spatial_dims = int(getattr(meta, "n_spatial_dims", len(x.shape[2:-1])))
+        resolved_boundary_conditions = (
+            boundary_conditions
+            if boundary_conditions is not None
+            else _boundary_conditions_from_metadata(meta)
+        )
         output_shape = (x.shape[0], int(n_steps), *x.shape[2:])
         batch: dict[str, Any] = {
             "input_fields": x,
@@ -436,11 +477,9 @@ class WalrusPredictor:
                 if field_indices is not None
                 else _field_indices_from_config(self.cfg)
             ),
-            "boundary_conditions": torch.as_tensor(
-                boundary_conditions
-                if boundary_conditions is not None
-                else _boundary_conditions_from_metadata(meta),
-                dtype=torch.long,
+            "boundary_conditions": _boundary_conditions_tensor(
+                resolved_boundary_conditions,
+                n_spatial_dims=n_spatial_dims,
             ),
             "metadata": meta,
             "padded_field_mask": torch.ones(x.shape[-1], dtype=torch.bool),

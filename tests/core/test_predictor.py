@@ -20,6 +20,8 @@ class DummyWalrusModel(nn.Module):
         self.weight = nn.Parameter(torch.ones(()))
 
     def forward(self, x, field_indices, boundary_conditions, metadata=None):
+        assert len(boundary_conditions) == 2
+        assert all(len(dim_bcs) == 2 for dim_bcs in boundary_conditions)
         return torch.zeros_like(x[-1:]) * self.weight
 
 

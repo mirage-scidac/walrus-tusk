@@ -73,3 +73,43 @@ def test_render_video_sanitizes_all_nan_predictions(tmp_path: Path, monkeypatch)
 
     assert rendered == out_path
     assert out_path.exists()
+
+
+def test_render_video_truncates_to_shared_prediction_reference_horizon(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    pred = np.ones((1, 13, 4, 4, 1), dtype=np.float32)
+    ref = np.zeros((1, 20, 4, 4, 1), dtype=np.float32)
+    ypred_path = tmp_path / "ypred.npy"
+    yref_path = tmp_path / "yref.npy"
+    out_path = tmp_path / "out.mp4"
+    np.save(ypred_path, pred)
+    np.save(yref_path, ref)
+    rendered_steps = []
+
+    def fake_render_comparison_png(**kwargs):
+        rendered_steps.append(kwargs["step"])
+        return b"fake-png"
+
+    monkeypatch.setattr(viz_mod, "_render_comparison_png", fake_render_comparison_png)
+    monkeypatch.setattr(
+        viz_mod,
+        "_rendered_images_from_png_bytes",
+        lambda blobs: [np.zeros((2, 2, 3), dtype=np.uint8) for _ in blobs],
+    )
+    monkeypatch.setattr(
+        viz_mod,
+        "_write_video",
+        lambda output_path, rendered_images, fps, speed: output_path.write_bytes(b"ok"),
+    )
+
+    rendered = viz_mod.render_video(
+        ypred_path=ypred_path,
+        yref_path=yref_path,
+        output_path=out_path,
+    )
+
+    assert rendered == out_path
+    assert out_path.exists()
+    assert rendered_steps == list(range(13))

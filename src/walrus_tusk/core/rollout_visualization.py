@@ -315,9 +315,16 @@ def render_video(
         stride=stride,
     )
     if len(pred_frames) != len(ref_frames):
-        raise ValueError(
-            f"Prediction/reference frame counts differ: {len(pred_frames)} != {len(ref_frames)}"
+        frame_count = min(len(pred_frames), len(ref_frames))
+        warnings.warn(
+            "Prediction/reference frame counts differ after frame selection; "
+            f"rendering the first {frame_count} paired frames "
+            f"({len(pred_frames)} prediction, {len(ref_frames)} reference).",
+            RuntimeWarning,
+            stacklevel=2,
         )
+        pred_frames = pred_frames[:frame_count]
+        ref_frames = ref_frames[:frame_count]
     if not pred_frames:
         raise ValueError("No frames selected for rendering")
 

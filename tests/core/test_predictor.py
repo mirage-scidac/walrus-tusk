@@ -20,8 +20,9 @@ class DummyWalrusModel(nn.Module):
         self.weight = nn.Parameter(torch.ones(()))
 
     def forward(self, x, field_indices, boundary_conditions, metadata=None):
-        assert len(boundary_conditions) == 2
-        assert all(len(dim_bcs) == 2 for dim_bcs in boundary_conditions)
+        assert len(boundary_conditions) == x.shape[1]
+        assert len(boundary_conditions[0]) == 2
+        assert all(len(dim_bcs) == 2 for dim_bcs in boundary_conditions[0])
         return torch.zeros_like(x[-1:]) * self.weight
 
 
@@ -153,3 +154,25 @@ def test_walrus_predictor_from_checkpoint_predicts_prediction_sample(tmp_path: P
     assert result.metadata == {"sample_index": 4, "sample_id": None, "n_steps": 2}
     assert set(result.fields or {}) == {"damage"}
     torch.testing.assert_close(result.fields["damage"][:, 0], input_fields[:, -1, ..., 0])
+
+
+def test_walrus_predictor_batches_prediction_sample_boundary_conditions(tmp_path: Path) -> None:
+    checkpoint_dir, _manifest_path, effective_config = _write_bundle_inputs(tmp_path)
+    predictor = WalrusPredictor.from_checkpoint(
+        checkpoint_path=checkpoint_dir,
+        config_path=effective_config,
+        device="cpu",
+    )
+    input_fields = torch.arange(32, dtype=torch.float32).reshape(1, 2, 4, 4, 1)
+    sample = PredictionSample(
+        input_fields=input_fields.numpy(),
+        variable_field_names=("damage",),
+        constant_field_names=("density", "g_c"),
+        constant_fields=torch.ones(1, 4, 4, 2).numpy(),
+        boundary_conditions=torch.tensor([1, 1]).numpy(),
+        n_steps=2,
+    )
+
+    result = predictor.predict(sample, return_fields=["damage"])
+
+    assert set(result.fields or {}) == {"damage"}

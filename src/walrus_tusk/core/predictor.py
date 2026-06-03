@@ -125,6 +125,7 @@ def _boundary_conditions_from_metadata(metadata: Any) -> list[list[int]]:
 def _boundary_conditions_tensor(
     boundary_conditions: Any,
     *,
+    batch_size: int,
     n_spatial_dims: int,
 ) -> torch.Tensor:
     bcs = torch.as_tensor(boundary_conditions, dtype=torch.long)
@@ -134,22 +135,30 @@ def _boundary_conditions_tensor(
         if bcs.shape[0] == 1 and n_spatial_dims != 1:
             bcs = bcs.repeat(n_spatial_dims)
         bcs = bcs[:, None]
-    if bcs.ndim != 2:
+    if bcs.ndim == 2:
+        bcs = bcs[None, ...].repeat(batch_size, 1, 1)
+    if bcs.ndim != 3:
         raise ValueError(
             "boundary_conditions must have shape (n_spatial_dims,), "
-            "(n_spatial_dims, 1), or (n_spatial_dims, 2)."
+            "(n_spatial_dims, 1), (n_spatial_dims, 2), or "
+            "(batch_size, n_spatial_dims, 2)."
         )
-    if bcs.shape[0] != n_spatial_dims:
+    if bcs.shape[0] != batch_size:
         raise ValueError(
-            "boundary_conditions first dimension must match metadata.n_spatial_dims: "
-            f"{bcs.shape[0]} != {n_spatial_dims}"
+            "boundary_conditions batch dimension must match input_fields batch size: "
+            f"{bcs.shape[0]} != {batch_size}"
         )
-    if bcs.shape[1] == 1:
-        bcs = bcs.repeat(1, 2)
-    elif bcs.shape[1] != 2:
+    if bcs.shape[1] != n_spatial_dims:
         raise ValueError(
-            "boundary_conditions second dimension must be 1 or 2 "
-            f"(got {bcs.shape[1]})."
+            "boundary_conditions spatial dimension must match metadata.n_spatial_dims: "
+            f"{bcs.shape[1]} != {n_spatial_dims}"
+        )
+    if bcs.shape[2] == 1:
+        bcs = bcs.repeat(1, 1, 2)
+    elif bcs.shape[2] != 2:
+        raise ValueError(
+            "boundary_conditions boundary-side dimension must be 1 or 2 "
+            f"(got {bcs.shape[2]})."
         )
     return bcs
 
@@ -479,6 +488,7 @@ class WalrusPredictor:
             ),
             "boundary_conditions": _boundary_conditions_tensor(
                 resolved_boundary_conditions,
+                batch_size=int(x.shape[0]),
                 n_spatial_dims=n_spatial_dims,
             ),
             "metadata": meta,

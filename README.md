@@ -84,6 +84,28 @@ Export a trained checkpoint bundle for downstream inference:
 python -m walrus_tusk.cli.export_model --checkpoint-path <path> --manifest-path <manifest.yaml> --output-dir saved_models/my_model
 ```
 
+Run inference from an HDF5 sample selected by index or ID:
+
+```python
+from walrus_tusk import DatasetSelector, WalrusPredictor
+
+dataset = DatasetSelector.from_hdf5("data/valid_samples.h5")
+sample = dataset.select(index=12, input_steps=2, n_steps=50)
+
+model = WalrusPredictor.from_checkpoint(
+    checkpoint_path="outputs/run/checkpoints/last",
+    config_path="outputs/run/effective_config.yaml",
+)
+result = model.predict(sample)
+damage = result["damage"]
+result.create_visuals(output_dir="outputs/sample12", field="damage", formats=["mp4"])
+```
+
+For nonstandard HDF5 files, pass a layout mapping or YAML file to
+`DatasetSelector.from_hdf5(...)`. The selector reads available fields from the
+file; `WalrusPredictor` uses the effective config to choose and order the fields
+the model expects.
+
 ## Pretrained checkpoints
 
 If your workflow needs a pretrained Walrus checkpoint, obtain it from the source your project uses (a model registry, Hugging Face repo, or an internal store). This repository includes a convenience script to fetch a checkpoint from a remote repository; adapt it for your environment if needed:

@@ -14,6 +14,7 @@ from walrus.data.well_to_multi_transformer import ChannelsFirstWithTimeFormatter
 from walrus.trainer.checkpoints import CheckPointLoader
 
 from walrus_tusk.core.dataset import FieldDatasetMetadata
+from walrus_tusk.core.dataset_selector import PredictionSample
 from walrus_tusk.core.rollout import RolloutResult, resolve_return_fields
 
 
@@ -255,6 +256,46 @@ class WalrusPredictor:
         )
 
     @classmethod
+    def from_checkpoint(
+        cls,
+        *,
+        checkpoint_path: str | Path,
+        config_path: str | Path,
+        manifest_path: str | Path | None = None,
+        device: str | torch.device | None = "auto",
+    ) -> "WalrusPredictor":
+        """Load from a checkpoint directory and effective Walrus config.
+
+        This is the convenience path for local training outputs. If no manifest is
+        provided, walrus-tusk synthesizes the small metadata mapping needed by the
+        predictor from the effective config.
+        """
+
+        ckpt_dir = _checkpoint_dir(Path(checkpoint_path))
+        _validate_checkpoint_dir(ckpt_dir)
+        cfg_path = Path(config_path).expanduser().resolve()
+        cfg = OmegaConf.load(cfg_path)
+        if not isinstance(cfg, DictConfig):
+            raise ValueError(f"Expected Walrus DictConfig at {cfg_path}")
+        manifest = (
+            _load_yaml(Path(manifest_path).expanduser().resolve())
+            if manifest_path is not None
+            else cls._manifest_from_config(cfg, cfg_path)
+        )
+        device_obj = _device_from_arg(device)
+        model = cls._instantiate_model(cfg, manifest)
+        cls._load_weights(model=model, cfg=cfg, checkpoint_path=ckpt_dir, manifest=manifest)
+        model.to(device_obj)
+        model.eval()
+        return cls(
+            model=model,
+            cfg=cfg,
+            manifest=manifest,
+            checkpoint_path=ckpt_dir,
+            device=device_obj,
+        )
+
+    @classmethod
     def load(
         cls,
         *,
@@ -291,6 +332,25 @@ class WalrusPredictor:
             checkpoint_path=ckpt_dir,
             device=device_obj,
         )
+
+    @staticmethod
+    def _manifest_from_config(cfg: DictConfig, config_path: Path) -> dict[str, Any]:
+        field_map = cfg.get("data", {}).get("field_index_map_override")
+        if field_map is not None and not isinstance(field_map, dict):
+            field_map = OmegaConf.to_container(field_map, resolve=True)
+        if not isinstance(field_map, dict) or not field_map:
+            raise ValueError(
+                "WalrusPredictor.from_checkpoint without a manifest requires "
+                "data.field_index_map_override in the effective config."
+            )
+        return {
+            "effective_config_path": str(config_path),
+            "walrus_config_path": str(config_path),
+            "dataset_id": str(cfg.get("data", {}).get("wandb_data_name", "unknown_dataset")),
+            "field_to_index_map": {str(k): int(v) for k, v in field_map.items()},
+            "variable_field_names": list(_variable_field_names(cfg)),
+            "constant_field_names": list(_constant_field_names(cfg)),
+        }
 
     @staticmethod
     def _instantiate_model(cfg: DictConfig, manifest: dict[str, Any]) -> torch.nn.Module:
@@ -391,15 +451,36 @@ class WalrusPredictor:
 
     def predict(
         self,
-        input_fields: Any,
+        input_fields: Any | PredictionSample,
         constant_fields: Any | None = None,
         *,
-        n_steps: int,
+        n_steps: int | None = None,
         return_fields: Iterable[str] | None = None,
         metadata: Any | None = None,
         field_indices: Any | None = None,
         boundary_conditions: Any | None = None,
     ) -> RolloutResult:
+        if isinstance(input_fields, PredictionSample):
+            sample = input_fields
+            sample_input_fields, sample_constant_fields = self._inputs_from_sample(sample)
+            result = self.predict(
+                sample_input_fields,
+                sample_constant_fields,
+                n_steps=n_steps or sample.n_steps,
+                return_fields=return_fields,
+                metadata=self._metadata_from_sample(sample),
+                field_indices=sample.field_indices,
+                boundary_conditions=sample.boundary_conditions,
+            )
+            result.references = self._references_for_result(sample, result)
+            result.metadata = {
+                "sample_index": sample.sample_index,
+                "sample_id": sample.sample_id,
+                "n_steps": int(n_steps or sample.n_steps),
+            }
+            return result
+        if n_steps is None:
+            raise ValueError("n_steps is required when predicting from raw input fields.")
         batch = self._batch_from_inputs(
             input_fields=input_fields,
             constant_fields=constant_fields,
@@ -409,6 +490,71 @@ class WalrusPredictor:
             boundary_conditions=boundary_conditions,
         )
         return self.predict_batch(batch, n_steps=n_steps, return_fields=return_fields)
+
+    def _inputs_from_sample(self, sample: PredictionSample) -> tuple[Any, Any | None]:
+        variable_names = _variable_field_names(self.cfg)
+        variable_indices = self._sample_channel_indices(
+            available=sample.variable_field_names,
+            requested=variable_names,
+            kind="variable",
+        )
+        input_fields = sample.input_fields[..., variable_indices]
+
+        constant_names = _constant_field_names(self.cfg)
+        if not constant_names:
+            return input_fields, None
+        if sample.constant_fields is None:
+            raise ValueError(
+                "Prediction sample has no constant_fields, but the model config "
+                f"requires constants: {constant_names}"
+            )
+        constant_indices = self._sample_channel_indices(
+            available=sample.constant_field_names,
+            requested=constant_names,
+            kind="constant",
+        )
+        return input_fields, sample.constant_fields[..., constant_indices]
+
+    @staticmethod
+    def _sample_channel_indices(
+        *,
+        available: Iterable[str],
+        requested: Iterable[str],
+        kind: str,
+    ) -> list[int]:
+        available_names = tuple(str(name) for name in available)
+        requested_names = tuple(str(name) for name in requested)
+        missing = [name for name in requested_names if name not in available_names]
+        if missing:
+            raise ValueError(
+                f"Prediction sample is missing {kind} fields required by the model: "
+                f"{missing}. Available {kind} fields: {list(available_names)}"
+        )
+        return [available_names.index(name) for name in requested_names]
+
+    def _metadata_from_sample(self, sample: PredictionSample) -> Any | None:
+        if sample.metadata is None:
+            return None
+        variable_names = list(_variable_field_names(self.cfg))
+        constant_names = list(_constant_field_names(self.cfg))
+        if sample.metadata.field_names.get(0) != variable_names:
+            return None
+        if sample.metadata.constant_field_names.get(0) != constant_names:
+            return None
+        return sample.metadata
+
+    @staticmethod
+    def _references_for_result(
+        sample: PredictionSample,
+        result: RolloutResult,
+    ) -> dict[str, Any] | None:
+        if not sample.reference_fields or not result.fields:
+            return sample.reference_fields
+        return {
+            name: sample.reference_fields[name]
+            for name in result.fields
+            if name in sample.reference_fields
+        }
 
     def predict_batch(
         self,

@@ -522,11 +522,14 @@ class WalrusPredictor:
                 boundary_conditions=sample.boundary_conditions,
             )
             result.references = self._references_for_result(sample, result)
-            result.metadata = {
+            result_metadata = {
                 "sample_index": sample.sample_index,
                 "sample_id": sample.sample_id,
                 "n_steps": int(n_steps or sample.n_steps),
             }
+            if sample.start_step is not None:
+                result_metadata["start_step"] = int(sample.start_step)
+            result.metadata = result_metadata
             return result
         if n_steps is None:
             raise ValueError("n_steps is required when predicting from raw input fields.")

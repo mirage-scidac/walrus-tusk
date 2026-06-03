@@ -92,6 +92,67 @@ def test_dataset_selector_selects_hdf5_sample_by_id(tmp_path: Path) -> None:
         sample.input_fields[0, :, :, :, 0],
         np.arange(12).reshape(1, 3, 4),
     )
+    assert sample.start_step == 0
+
+
+def test_dataset_selector_selects_context_ending_at_start_step(tmp_path: Path) -> None:
+    path = tmp_path / "samples.h5"
+    _write_hdf5(path)
+    selector = DatasetSelector.from_hdf5(
+        path,
+        {
+            "variable_fields": {"damage": "/fields/damage"},
+            "constant_fields": {"density": "/constants/density"},
+            "references": {"damage": "/fields/damage"},
+            "id_dataset": "/sample_ids",
+        },
+    )
+
+    sample = selector.select(index=0, input_steps=2, start_step=3, n_steps=2)
+
+    assert sample.start_step == 3
+    np.testing.assert_array_equal(
+        sample.input_fields[0, :, :, :, 0],
+        np.arange(2 * 12, 4 * 12).reshape(2, 3, 4),
+    )
+    assert sample.reference_fields is not None
+    np.testing.assert_array_equal(
+        sample.reference_fields["damage"][0],
+        np.arange(4 * 12, 6 * 12).reshape(2, 3, 4),
+    )
+
+
+def test_dataset_selector_defaults_n_steps_to_remaining_trajectory(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "samples.h5"
+    _write_hdf5(path)
+    selector = DatasetSelector.from_hdf5(path)
+
+    sample = selector.select(index=0, input_steps=2)
+
+    assert sample.start_step == 1
+    assert sample.n_steps == 4
+    assert sample.reference_fields is not None
+    assert sample.reference_fields["damage"].shape == (1, 4, 3, 4)
+
+
+def test_dataset_selector_defaults_n_steps_from_explicit_start_step(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "samples.h5"
+    _write_hdf5(path)
+    selector = DatasetSelector.from_hdf5(path)
+
+    sample = selector.select(index=0, input_steps=2, start_step=3)
+
+    assert sample.start_step == 3
+    assert sample.n_steps == 2
+    assert sample.reference_fields is not None
+    np.testing.assert_array_equal(
+        sample.reference_fields["damage"][0],
+        np.arange(4 * 12, 6 * 12).reshape(2, 3, 4),
+    )
 
 
 def test_dataset_selector_discovers_fields_from_hdf5(tmp_path: Path) -> None:
@@ -135,3 +196,23 @@ def test_dataset_selector_rejects_missing_field(tmp_path: Path) -> None:
 
     with pytest.raises(KeyError, match="not present"):
         selector.select(index=0, input_steps=1, n_steps=1, fields=["temperature"])
+
+
+def test_dataset_selector_rejects_start_step_without_enough_history(tmp_path: Path) -> None:
+    path = tmp_path / "samples.h5"
+    _write_hdf5(path)
+    selector = DatasetSelector.from_hdf5(path)
+
+    with pytest.raises(ValueError, match="does not leave enough history"):
+        selector.select(index=0, input_steps=3, start_step=1, n_steps=1)
+
+
+def test_dataset_selector_rejects_default_n_steps_with_no_future_frames(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "samples.h5"
+    _write_hdf5(path)
+    selector = DatasetSelector.from_hdf5(path)
+
+    with pytest.raises(ValueError, match="No prediction steps remain"):
+        selector.select(index=0, input_steps=2, start_step=5)

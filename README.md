@@ -90,7 +90,9 @@ Run inference from an HDF5 sample selected by index or ID:
 from walrus_tusk import DatasetSelector, WalrusPredictor
 
 dataset = DatasetSelector.from_hdf5("data/valid_samples.h5")
-sample = dataset.select(index=12, input_steps=2, n_steps=50)
+sample = dataset.select(index=12, input_steps=2)
+# Optionally anchor the context window on a specific frame:
+# sample = dataset.select(index=12, input_steps=2, start_step=25)
 
 model = WalrusPredictor.from_checkpoint(
     checkpoint_path="outputs/run/checkpoints/last",

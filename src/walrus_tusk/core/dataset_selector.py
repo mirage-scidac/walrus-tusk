@@ -78,6 +78,7 @@ class PredictionSample:
     boundary_conditions: np.ndarray | None = None
     sample_index: int | None = None
     sample_id: str | None = None
+    start_step: int | None = None
 
 
 class DatasetSelector:
@@ -131,7 +132,8 @@ class DatasetSelector:
         index: int | None = None,
         sample_id: str | None = None,
         input_steps: int,
-        n_steps: int,
+        n_steps: int | None = None,
+        start_step: int | None = None,
         fields: Iterable[str] | None = None,
         constants: Iterable[str] | None = None,
     ) -> PredictionSample:
@@ -141,6 +143,17 @@ class DatasetSelector:
         count = self.sample_count()
         if resolved_index < 0 or resolved_index >= count:
             raise IndexError(f"sample index {resolved_index} is out of range for {count} samples")
+        if input_steps < 1:
+            raise ValueError("input_steps must be >= 1")
+        if n_steps is not None and n_steps < 1:
+            raise ValueError("n_steps must be >= 1")
+        resolved_start_step = int(input_steps - 1 if start_step is None else start_step)
+        input_start = resolved_start_step - input_steps + 1
+        if input_start < 0:
+            raise ValueError(
+                f"start_step={resolved_start_step} does not leave enough history for "
+                f"input_steps={input_steps}"
+            )
 
         selected_fields = tuple(fields or self.layout.variable_field_paths.keys())
         selected_constants = tuple(constants or self.layout.constant_field_paths.keys())
@@ -166,14 +179,29 @@ class DatasetSelector:
         )
 
         full_variables = self._stack_fields(variable_arrays)
-        input_fields = self._slice_time(full_variables, start=0, stop=input_steps)
+        trajectory_steps = int(full_variables.shape[1])
+        resolved_n_steps = (
+            trajectory_steps - resolved_start_step - 1
+            if n_steps is None
+            else int(n_steps)
+        )
+        if resolved_n_steps < 1:
+            raise ValueError(
+                f"No prediction steps remain after start_step={resolved_start_step} "
+                f"for trajectory length {trajectory_steps}"
+            )
+        input_fields = self._slice_time(
+            full_variables,
+            start=input_start,
+            stop=resolved_start_step + 1,
+        )
         references = None
         if reference_arrays is not None:
             references = {
                 name: self._slice_time(
                     self._normalize_field_array(array)[None, ...],
-                    start=input_steps,
-                    stop=input_steps + n_steps,
+                    start=resolved_start_step + 1,
+                    stop=resolved_start_step + 1 + resolved_n_steps,
                 )[..., 0]
                 for name, array in reference_arrays.items()
             }
@@ -192,7 +220,8 @@ class DatasetSelector:
             metadata=metadata,
             sample_index=resolved_index,
             sample_id=resolved_sample_id,
-            n_steps=n_steps,
+            n_steps=resolved_n_steps,
+            start_step=resolved_start_step,
         )
 
     def _resolve_layout(

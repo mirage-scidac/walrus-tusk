@@ -23,7 +23,7 @@ training:
   batch_size: 1
   grad_acc_steps: 2
   learning_rate: 1.0e-4
-  max_epochs: 150
+  max_epochs: 1
   max_rollout_steps: 256
   val_frequency: 1000
   rollout_val_frequency: 1000

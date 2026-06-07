@@ -103,4 +103,4 @@ def test_build_sweep_writes_trial_configs_manifest_and_slurm(tmp_path: Path) -> 
     assert "conda activate walrus-tusk" in script
     assert "module load gcc" in script
     assert f'cd "{tmp_path / "project"}"' in script
-    assert "python -m walrus_tusk.cli.finetune" in script
+    assert "walrus-tusk finetune" in script

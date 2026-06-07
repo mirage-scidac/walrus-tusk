@@ -217,7 +217,7 @@ def _render_slurm_script(
             'echo "[preflight] config_path=$CONFIG_PATH"',
             "nvidia-smi || true",
             "",
-            'PIPELINE_CMD=(python -m walrus_tusk.cli.finetune --config "$CONFIG_PATH")',
+            'PIPELINE_CMD=(walrus-tusk finetune --config "$CONFIG_PATH")',
             'echo "[launch] ${PIPELINE_CMD[*]}"',
             '"${PIPELINE_CMD[@]}"',
             "",

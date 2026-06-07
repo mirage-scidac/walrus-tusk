@@ -9,10 +9,8 @@ from typing import Any
 from omegaconf import DictConfig, OmegaConf, open_dict
 import torch
 
-from walrus_tusk.core.rollout_visualization import (
-    render_walrus_dump_visualizations,
-    rollout_visualization_formats,
-)
+from walrus_tusk.api import render_rollout_visuals
+from walrus_tusk.core.rollout_visualization import rollout_visualization_formats
 
 import walrus.train as walrus_train_module
 
@@ -298,7 +296,7 @@ def run_rollout(
     rendered_visualizations: list[Path] = []
     if rank == 0 and generate_visualizations:
         try:
-            rendered_visualizations = render_walrus_dump_visualizations(
+            rendered_visualizations = render_rollout_visuals(
                 output_dir=output_dir,
                 manifest=manifest,
                 visualization_formats=visualization_formats,

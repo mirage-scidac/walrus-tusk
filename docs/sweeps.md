@@ -5,7 +5,7 @@ experiment config and a compact sweep spec. SLURM executes the generated configs
 Weights & Biases can still track scalar metrics, groups, and tags.
 
 ```bash
-python -m walrus_tusk.cli.make_sweep \
+walrus-tusk make-sweep \
   --base-config experiments/260529-1026/configs/iceflow_demo.yaml \
   --sweep-config experiments/260529-1026/configs/hparam_sweep.yaml \
   --output-dir experiments/260529-1026/sweeps/smoke_lr_accum \

@@ -416,7 +416,7 @@ For a new dataset integration, create or verify:
 - Schema YAML with stable `field_to_index_map` or `appended_fields`.
 - Experiment config pointing to `dataset_id`, `local_cache_dir`, and
   `channel_metadata.schema_path`.
-- A smoke render with `python -m walrus_tusk.cli.render_config --config ...`.
+- A smoke render with `walrus-tusk render-config --config ...`.
 - A smoke training run with a small sample limit or small cache.
 - A predictor/inference sample selection test when exported models are expected
   to consume HDF5 files directly.

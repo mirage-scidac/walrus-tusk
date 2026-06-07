@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from walrus_tusk import render_rollout_video
+from walrus_tusk.cli.finetune import run_finetune
+from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
+from walrus_tusk.cli.render_config import render_config
+from walrus_tusk.cli.run_rollout import run_rollout
+from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
+from walrus_tusk.core.predictor import export_model_bundle
+from walrus_tusk.core.sweeps import build_sweep
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser("walrus-tusk")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    render_config_parser = subparsers.add_parser("render-config", help="Render Walrus YAML from an experiment config")
+    render_config_parser.add_argument("--config", required=True)
+    render_config_parser.add_argument("--distribution", default=None, choices=["local", "ddp", "fsdp", "hsdp"])
+    render_config_parser.add_argument("--max-train-steps", type=int, default=None)
+    render_config_parser.add_argument("--output", default=None)
+    render_config_parser.set_defaults(handler=_handle_render_config)
+
+    finetune_parser = subparsers.add_parser("finetune", help="Run Walrus fine-tuning")
+    finetune_parser.add_argument("--config", required=True)
+    finetune_parser.add_argument("--distribution", default=None, choices=["local", "ddp", "fsdp", "hsdp"])
+    finetune_parser.add_argument("--max-train-steps", type=int, default=None)
+    finetune_parser.add_argument("--dry-run", action="store_true")
+    finetune_parser.set_defaults(handler=_handle_finetune)
+
+    rollout_parser = subparsers.add_parser("rollout", help="Run validation-style rollout")
+    rollout_parser.add_argument("--config", required=True)
+    rollout_parser.add_argument("--checkpoint-path", default=None)
+    rollout_parser.add_argument("--manifest-path", "--training-manifest-path", dest="manifest_path", default=None)
+    rollout_parser.add_argument("--output-dir", default=None)
+    rollout_parser.add_argument("--max-rollout-steps", type=int, default=None)
+    rollout_parser.add_argument("--generate-rollout-visuals", action="store_true")
+    rollout_parser.add_argument("--rollout-visualization-format", choices=["none", "gif", "mp4", "both"], default=None)
+    rollout_parser.add_argument("--visualization-field", default=None)
+    rollout_parser.set_defaults(handler=_handle_rollout)
+
+    video_parser = subparsers.add_parser("render-rollout-video", help="Render a rollout comparison video from dumps")
+    video_parser.add_argument("--ypred-path", default=None)
+    video_parser.add_argument("--yref-path", default=None)
+    video_parser.add_argument("--dump-dir", default=None)
+    video_parser.add_argument("--output", required=True)
+    video_parser.add_argument("--sample-index", type=int, default=0)
+    video_parser.add_argument("--channel-index", type=int, default=0)
+    video_parser.add_argument("--start", type=int, default=0)
+    video_parser.add_argument("--stop", type=int, default=None)
+    video_parser.add_argument("--stride", type=int, default=1)
+    video_parser.add_argument("--fps", type=float, default=3.0)
+    video_parser.add_argument("--speed", type=float, default=1.0)
+    video_parser.set_defaults(handler=_handle_render_rollout_video)
+
+    export_parser = subparsers.add_parser("export-model", help="Export a portable model bundle")
+    export_parser.add_argument("--checkpoint-path", required=True)
+    export_parser.add_argument("--manifest-path", required=True)
+    export_parser.add_argument("--output-dir", required=True)
+    export_parser.add_argument("--no-copy-checkpoint", action="store_true")
+    export_parser.set_defaults(handler=_handle_export_model)
+
+    sweep_parser = subparsers.add_parser("make-sweep", help="Generate concrete configs for a sweep")
+    sweep_parser.add_argument("--base-config", required=True)
+    sweep_parser.add_argument("--sweep-config", required=True)
+    sweep_parser.add_argument("--output-dir", required=True)
+    sweep_parser.add_argument("--working-dir", default=None)
+    sweep_parser.set_defaults(handler=_handle_make_sweep)
+
+    plot_parser = subparsers.add_parser("plot-rollout-fields", help="Plot rollout field comparisons")
+    plot_parser.add_argument("--dump-dir", required=True)
+    plot_parser.add_argument("--split", default="test", choices=["valid", "test"])
+    plot_parser.add_argument("--epoch", type=int, default=None)
+    plot_parser.add_argument("--max-samples", type=int, default=10)
+    plot_parser.add_argument("--channel-index", type=int, default=0)
+    plot_parser.add_argument("--output-pdf", default=None)
+    plot_parser.set_defaults(handler=_handle_plot_rollout_fields)
+    return parser
+
+
+def _handle_render_config(args: argparse.Namespace) -> None:
+    result = render_config(
+        config_path=Path(args.config),
+        distribution=args.distribution,
+        max_train_steps=args.max_train_steps,
+        output=Path(args.output) if args.output is not None else None,
+    )
+    print("Config render complete")
+    for key in ("manifest_path", "effective_config_path", "restart_config_path", "report_path"):
+        print(f"{key}: {result.get(key)}")
+
+
+def _handle_finetune(args: argparse.Namespace) -> None:
+    result = run_finetune(
+        config_path=Path(args.config),
+        distribution=args.distribution,
+        max_train_steps=args.max_train_steps,
+        dry_run=args.dry_run,
+    )
+    print("Fine-tune orchestration complete")
+    for key, value in result.items():
+        if key.endswith("_path") or key in {"model_backend", "dry_run"}:
+            print(f"{key}: {value}")
+
+
+def _handle_rollout(args: argparse.Namespace) -> None:
+    result = run_rollout(
+        config_path=Path(args.config),
+        checkpoint_path_override=args.checkpoint_path,
+        manifest_path_override=args.manifest_path,
+        output_dir_override=args.output_dir,
+        max_rollout_steps_override=args.max_rollout_steps,
+        generate_visuals_override=True if args.generate_rollout_visuals else None,
+        rollout_visualization_format_override=args.rollout_visualization_format,
+        visualization_field_override=args.visualization_field,
+    )
+    print("Rollout validation complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_render_rollout_video(args: argparse.Namespace) -> None:
+    if args.ypred_path is None and args.dump_dir is None:
+        raise ValueError("render-rollout-video requires --ypred-path or --dump-dir")
+    ypred_path = (
+        Path(args.ypred_path).expanduser().resolve()
+        if args.ypred_path is not None
+        else _latest_prediction_dump(Path(args.dump_dir).expanduser().resolve())
+    )
+    yref_path = (
+        Path(args.yref_path).expanduser().resolve()
+        if args.yref_path is not None
+        else _matching_reference_dump(ypred_path)
+    )
+    rendered = render_rollout_video(
+        ypred_path=ypred_path,
+        yref_path=yref_path,
+        output_path=Path(args.output),
+        sample_index=args.sample_index,
+        channel_index=args.channel_index,
+        start=args.start,
+        stop=args.stop,
+        stride=args.stride,
+        fps=args.fps,
+        speed=args.speed,
+    )
+    print(f"rollout_video_path: {rendered}")
+
+
+def _handle_export_model(args: argparse.Namespace) -> None:
+    bundle = export_model_bundle(
+        checkpoint_path=Path(args.checkpoint_path),
+        manifest_path=Path(args.manifest_path),
+        output_dir=Path(args.output_dir),
+        copy_checkpoint=not args.no_copy_checkpoint,
+    )
+    print("Model bundle exported")
+    print(f"bundle_dir: {bundle.root}")
+    print(f"checkpoint_path: {bundle.checkpoint_path}")
+    print(f"manifest_path: {bundle.manifest_path}")
+    print(f"effective_config_path: {bundle.effective_config_path}")
+
+
+def _handle_make_sweep(args: argparse.Namespace) -> None:
+    result = build_sweep(
+        base_config_path=Path(args.base_config),
+        sweep_config_path=Path(args.sweep_config),
+        output_dir=Path(args.output_dir),
+        working_dir=Path(args.working_dir) if args.working_dir else None,
+    )
+    print(f"[sweep] name={result.name}")
+    print(f"[sweep] trials={result.trial_count}")
+    print(f"[sweep] output_dir={result.output_dir}")
+    print(f"[sweep] manifest={result.manifest_path}")
+    print(f"[sweep] configs={result.configs_list_path}")
+    print(f"[sweep] submit_script={result.submit_script_path}")
+    print(f"[sweep] submit with: sbatch {result.submit_script_path}")
+
+
+def _handle_plot_rollout_fields(args: argparse.Namespace) -> None:
+    result = run_plot_rollout_fields(
+        dump_dir=Path(args.dump_dir),
+        split=args.split,
+        epoch=args.epoch,
+        max_samples=args.max_samples,
+        channel_index=args.channel_index,
+        output_pdf=Path(args.output_pdf) if args.output_pdf else None,
+    )
+    print("Rollout field plotting complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def main() -> None:
+    args = build_parser().parse_args()
+    args.handler(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -14,14 +14,14 @@ experiment.yaml
 Render before training when you want to inspect exactly what Walrus will see:
 
 ```bash
-python -m walrus_tusk.cli.render_config \
+walrus-tusk render-config \
   --config examples/generic/experiment_config.yaml
 ```
 
 Training uses the same rendering path:
 
 ```bash
-python -m walrus_tusk.cli.finetune \
+walrus-tusk finetune \
   --config examples/generic/experiment_config.yaml
 ```
 
@@ -29,7 +29,7 @@ python -m walrus_tusk.cli.finetune \
 Rollout uses a training manifest and checkpoint:
 
 ```bash
-python -m walrus_tusk.cli.run_rollout \
+walrus-tusk rollout \
   --config rollout.yaml \
   --checkpoint-path outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last \
   --manifest-path outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
@@ -71,6 +71,16 @@ defaults to `mp4` when visualizations are enabled. The equivalent CLI flags
 (`--checkpoint-path`, `--manifest-path`, `--output-dir`, `--max-rollout-steps`,
 `--generate-rollout-visuals`, `--rollout-visualization-format`, and
 `--visualization-field`) override values in the config.
+
+For existing `ypred`/`yref` dump files, render a comparison movie without
+loading a model:
+
+```bash
+walrus-tusk render-rollout-video \
+  --dump-dir outputs/walrus_tusk/thermal_demo_finetune/viz/phase_field/full_trajectory_dumps \
+  --output outputs/walrus_tusk/thermal_demo_finetune/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4 \
+  --channel-index 0
+```
 
 ## Experiment YAML Reference
 

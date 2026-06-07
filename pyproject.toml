@@ -20,6 +20,7 @@ dependencies = [
 ]
 
 [project.scripts]
+walrus-tusk = "walrus_tusk.cli.main:main"
 walrus-tusk-make-sweep = "walrus_tusk.cli.make_sweep:main"
 walrus-tusk-plot-rollout-fields = "walrus_tusk.cli.plot_rollout_fields:main"
 

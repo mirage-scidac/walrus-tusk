@@ -103,6 +103,34 @@ def test_export_model_bundle_copies_checkpoint_and_metadata(tmp_path: Path) -> N
     assert card["variable_field_names"] == ["damage"]
 
 
+def test_walrus_predictor_export_bundle_delegates_to_artifact_export(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    checkpoint_dir, manifest_path, _ = _write_bundle_inputs(tmp_path)
+    predictor = object.__new__(WalrusPredictor)
+    predictor.checkpoint_path = checkpoint_dir
+    predictor.manifest = {
+        "manifest_path": str(manifest_path),
+        "effective_config_path": str(tmp_path / "effective_config.yaml"),
+    }
+    calls = {}
+
+    def fake_export_model_bundle(**kwargs):
+        calls.update(kwargs)
+        return "bundle"
+
+    monkeypatch.setattr("walrus_tusk.core.predictor.export_model_bundle", fake_export_model_bundle)
+
+    result = predictor.export_bundle(output_dir=tmp_path / "bundle", copy_checkpoint=False)
+
+    assert result == "bundle"
+    assert calls["checkpoint_path"] == checkpoint_dir
+    assert calls["manifest_path"] == str(manifest_path)
+    assert calls["output_dir"] == tmp_path / "bundle"
+    assert calls["copy_checkpoint"] is False
+
+
 def test_walrus_predictor_load_bundle_predicts_named_fields(tmp_path: Path) -> None:
     checkpoint_dir, manifest_path, _ = _write_bundle_inputs(tmp_path)
     bundle = export_model_bundle(

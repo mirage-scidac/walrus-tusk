@@ -11,7 +11,7 @@ import yaml
 from walrus_tusk.cli import finetune as finetune_mod
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.finetune import run_finetune
-from walrus_tusk.core import rollout_visualization as viz_mod
+import walrus_tusk.api as api_mod
 from walrus_tusk.core.rendering import render_walrus_config
 
 
@@ -401,12 +401,12 @@ def test_walrus_dump_visualization_uses_effective_config_field_channel(
     yref_path.write_bytes(b"")
     calls: dict[str, Any] = {}
 
-    def fake_render_video(**kwargs):
-        calls["render_video"] = kwargs
+    def fake_render_rollout_video(**kwargs):
+        calls["render_rollout_video"] = kwargs
         kwargs["output_path"].write_bytes(b"ok")
         return kwargs["output_path"]
 
-    monkeypatch.setattr(viz_mod, "render_video", fake_render_video)
+    monkeypatch.setattr(api_mod, "render_rollout_video", fake_render_rollout_video)
 
     rendered = finetune_mod._render_walrus_dump_visualizations(
         rollout_result={
@@ -418,8 +418,8 @@ def test_walrus_dump_visualization_uses_effective_config_field_channel(
     )
 
     assert rendered is True
-    assert calls["render_video"]["channel_index"] == 1
-    assert calls["render_video"]["output_path"].name.endswith("_sic_comparison.mp4")
+    assert calls["render_rollout_video"]["channel_index"] == 1
+    assert calls["render_rollout_video"]["output_path"].name.endswith("_sic_comparison.mp4")
 
 
 def test_walrus_dump_visualization_ignores_manifest_field_order(
@@ -449,12 +449,12 @@ def test_walrus_dump_visualization_ignores_manifest_field_order(
     yref_path.write_bytes(b"")
     calls: dict[str, Any] = {}
 
-    def fake_render_video(**kwargs):
-        calls["render_video"] = kwargs
+    def fake_render_rollout_video(**kwargs):
+        calls["render_rollout_video"] = kwargs
         kwargs["output_path"].write_bytes(b"ok")
         return kwargs["output_path"]
 
-    monkeypatch.setattr(viz_mod, "render_video", fake_render_video)
+    monkeypatch.setattr(api_mod, "render_rollout_video", fake_render_rollout_video)
 
     rendered = finetune_mod._render_walrus_dump_visualizations(
         rollout_result={
@@ -466,5 +466,4 @@ def test_walrus_dump_visualization_ignores_manifest_field_order(
     )
 
     assert rendered is True
-    assert calls["render_video"]["channel_index"] == 3
-
+    assert calls["render_rollout_video"]["channel_index"] == 3

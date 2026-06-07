@@ -6,8 +6,8 @@ from typing import Any
 
 from walrus_tusk.core.rendering import render_walrus_config
 from walrus_tusk.core.config import _load_yaml
+from walrus_tusk.api import render_rollout_visuals
 from walrus_tusk.core.rollout_visualization import (
-    render_walrus_dump_visualizations,
     render_rollout_npz_visualizations,
     rollout_visualization_formats,
     run_post_train_rollout_enabled,
@@ -70,7 +70,7 @@ def _render_walrus_dump_visualizations(
     if isinstance(manifest_path_raw, str) and manifest_path_raw:
         manifest = _load_yaml(Path(manifest_path_raw).expanduser().resolve())
     return bool(
-        render_walrus_dump_visualizations(
+        render_rollout_visuals(
             output_dir=output_dir,
             manifest=manifest,
             visualization_formats=visualization_formats,

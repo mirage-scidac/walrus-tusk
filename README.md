@@ -5,7 +5,7 @@
 It provides:
 
 - config rendering utilities (render an effective Walrus YAML from a compact experiment spec),
-- lightweight CLI entrypoints to run fine-tuning and rollout orchestration,
+- lightweight CLI entrypoints to run fine-tuning, rollout, and visualization orchestration,
 - a model adapter and `WalrusPredictor` export utilities for downstream inference,
 - reusable helpers for packaging and exporting models.
 
@@ -57,13 +57,13 @@ See [configs.md](./docs/configs.md) for detailed information about config archit
 Render an effective Walrus config from an experiment spec:
 
 ```bash
-python -m walrus_tusk.cli.render_config --config path/to/experiment.yaml
+walrus-tusk render-config --config path/to/experiment.yaml
 ```
 
 Generate a grid sweep as concrete configs plus a SLURM array script:
 
 ```bash
-python -m walrus_tusk.cli.make_sweep \
+walrus-tusk make-sweep \
   --base-config path/to/experiment.yaml \
   --sweep-config path/to/hparam_sweep.yaml \
   --output-dir path/to/sweeps/my_sweep \
@@ -73,25 +73,61 @@ python -m walrus_tusk.cli.make_sweep \
 Run the finetune orchestration (specialization packages commonly call into these entrypoints):
 
 ```bash
-python -m walrus_tusk.cli.finetune --config path/to/experiment.yaml
+walrus-tusk finetune --config path/to/experiment.yaml
 ```
 
 Run a rollout from a saved checkpoint/manifest:
 
 ```bash
-python -m walrus_tusk.cli.run_rollout --config path/to/experiment.yaml
+walrus-tusk rollout --config path/to/experiment.yaml
+```
+
+Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps:
+
+```bash
+walrus-tusk render-rollout-video \
+  --dump-dir outputs/run/viz/phase_field/full_trajectory_dumps \
+  --output outputs/run/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4 \
+  --channel-index 0
 ```
 
 Export a trained checkpoint bundle for downstream inference:
 
 ```bash
-python -m walrus_tusk.cli.export_model --checkpoint-path <path> --manifest-path <manifest.yaml> --output-dir saved_models/my_model
+walrus-tusk export-model --checkpoint-path <path> --manifest-path <manifest.yaml> --output-dir saved_models/my_model
 ```
+
+## Python workflow API
+
+The importable package name is `walrus_tusk` with an underscore. The public
+Python workflow functions mirror the CLI, but keep arguments explicit:
+
+```python
+from pathlib import Path
+from walrus_tusk import render_config, run_finetune, run_rollout
+
+config_path = Path("path/to/experiment.yaml")
+
+render_report = render_config(config_path=config_path)
+finetune_report = run_finetune(config_path=config_path)
+
+rollout_report = run_rollout(
+    config_path=config_path,
+    checkpoint_path_override="outputs/run/checkpoints/last",
+    manifest_path_override="outputs/run/walrus_tusk_manifest.yaml",
+    generate_visuals_override=True,
+    rollout_visualization_format_override="mp4",
+    visualization_field_override="damage",
+)
+```
+
+Use the CLI for shell scripts, sweeps, and cluster jobs; use the Python API for
+notebooks, application code, and custom orchestration.
 
 Run inference from an HDF5 sample selected by index or ID:
 
 ```python
-from walrus_tusk import DatasetSelector, WalrusPredictor
+from walrus_tusk import DatasetSelector, WalrusPredictor, render_rollout_video
 
 dataset = DatasetSelector.from_hdf5("data/valid_samples.h5")
 sample = dataset.select(index=12, input_steps=2)
@@ -105,6 +141,13 @@ model = WalrusPredictor.from_checkpoint(
 result = model.predict(sample)
 damage = result["damage"]
 result.create_visuals(output_dir="outputs/sample12", field="damage", formats=["mp4"])
+
+# For existing dump artifacts, no model load is needed:
+render_rollout_video(
+    ypred_path="outputs/run/viz/phase_field/full_trajectory_dumps/ypred_dataset_valid_epoch1_rank0_0.npy",
+    output_path="outputs/run/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4",
+    channel_index=0,
+)
 ```
 
 For nonstandard HDF5 files, pass a layout mapping or YAML file to

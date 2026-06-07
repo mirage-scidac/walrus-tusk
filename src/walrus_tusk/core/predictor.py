@@ -321,11 +321,12 @@ class WalrusPredictor:
         cfg = OmegaConf.load(cfg_path)
         if not isinstance(cfg, DictConfig):
             raise ValueError(f"Expected Walrus DictConfig at {cfg_path}")
-        manifest = (
-            _load_yaml(Path(manifest_path).expanduser().resolve())
-            if manifest_path is not None
-            else cls._manifest_from_config(cfg, cfg_path)
-        )
+        if manifest_path is not None:
+            resolved_manifest_path = Path(manifest_path).expanduser().resolve()
+            manifest = _load_yaml(resolved_manifest_path)
+            manifest.setdefault("manifest_path", str(resolved_manifest_path))
+        else:
+            manifest = cls._manifest_from_config(cfg, cfg_path)
         device_obj = _device_from_arg(device)
         model = cls._instantiate_model(cfg, manifest)
         cls._load_weights(model=model, cfg=cfg, checkpoint_path=ckpt_dir, manifest=manifest)
@@ -358,6 +359,7 @@ class WalrusPredictor:
         if manifest_file is None:
             raise ValueError("WalrusPredictor.load requires a manifest_path or checkpoint sidecar.")
         manifest = _load_yaml(manifest_file)
+        manifest.setdefault("manifest_path", str(manifest_file))
         effective_raw = effective_config_path or manifest.get("effective_config_path") or manifest.get("walrus_config_path")
         if not isinstance(effective_raw, (str, Path)) or not str(effective_raw):
             raise ValueError("Predictor requires effective_config_path or walrus_config_path.")
@@ -375,6 +377,27 @@ class WalrusPredictor:
             manifest=manifest,
             checkpoint_path=ckpt_dir,
             device=device_obj,
+        )
+
+    def export_bundle(
+        self,
+        *,
+        output_dir: str | Path,
+        copy_checkpoint: bool = True,
+    ) -> ModelBundle:
+        """Export this predictor's checkpoint/config metadata as a portable bundle."""
+
+        effective_raw = self.manifest.get("effective_config_path") or self.manifest.get("walrus_config_path")
+        if not isinstance(effective_raw, str) or not effective_raw:
+            raise ValueError("Predictor manifest must include effective_config_path or walrus_config_path.")
+        manifest_path_raw = self.manifest.get("manifest_path")
+        if not isinstance(manifest_path_raw, str) or not manifest_path_raw:
+            raise ValueError("Predictor manifest must include manifest_path to export a bundle.")
+        return export_model_bundle(
+            checkpoint_path=self.checkpoint_path,
+            manifest_path=manifest_path_raw,
+            output_dir=output_dir,
+            copy_checkpoint=copy_checkpoint,
         )
 
     @staticmethod

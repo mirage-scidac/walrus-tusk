@@ -132,7 +132,7 @@ class RolloutResult:
         paths = self.save_compare_dumps(output_dir, prefix=prefix)
         if "yref" not in paths:
             raise ValueError("Cannot create comparison visuals without a yref dump.")
-        from walrus_tusk.core.rollout_visualization import render_video
+        from walrus_tusk import render_rollout_video
 
         rendered: list[Path] = []
         for fmt in sorted({str(fmt).lower() for fmt in formats}):
@@ -140,7 +140,7 @@ class RolloutResult:
                 f"{paths['ypred'].stem}_{field}_comparison.{fmt}"
             )
             rendered.append(
-                render_video(
+                render_rollout_video(
                     ypred_path=paths["ypred"],
                     yref_path=paths["yref"],
                     output_path=output_path,

@@ -163,26 +163,26 @@ def test_run_rollout_can_render_visualizations_from_new_rollout(
     ypred_path = tmp_path / "rollout" / "viz" / "valid" / "full_trajectory_dumps" / "ypred_1.npy"
     rendered_path = ypred_path.with_name("ypred_1_thermal_marker_comparison.gif")
 
-    def fake_render_walrus_dump_visualizations(**kwargs):
-        calls["render_walrus_dump_visualizations"] = kwargs
+    def fake_render_rollout_visuals(**kwargs):
+        calls["render_rollout_visuals"] = kwargs
         return [rendered_path]
 
     monkeypatch.setattr(rollout_mod.walrus_train_module, "train", fake_train)
     monkeypatch.setattr(
         rollout_mod,
-        "render_walrus_dump_visualizations",
-        fake_render_walrus_dump_visualizations,
+        "render_rollout_visuals",
+        fake_render_rollout_visuals,
     )
 
     result = run_rollout(config_path=rollout_cfg)
 
     walrus_cfg = calls["train_args"][0]
     assert walrus_cfg.trainer.dump_prediction_to_disk is True
-    assert calls["render_walrus_dump_visualizations"]["manifest"]["variable_field_names"] == [
+    assert calls["render_rollout_visuals"]["manifest"]["variable_field_names"] == [
         "thermal_marker"
     ]
-    assert calls["render_walrus_dump_visualizations"]["visualization_formats"] == {"gif"}
-    assert calls["render_walrus_dump_visualizations"]["visualization_field"] == "thermal_marker"
+    assert calls["render_rollout_visuals"]["visualization_formats"] == {"gif"}
+    assert calls["render_rollout_visuals"]["visualization_field"] == "thermal_marker"
     assert result["visualization_paths"] == [str(rendered_path)]
 
 

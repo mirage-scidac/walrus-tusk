@@ -37,15 +37,15 @@ def test_rollout_result_create_visuals_uses_existing_renderer(tmp_path: Path, mo
     )
     calls = []
 
-    def fake_render_video(**kwargs):
+    def fake_render_rollout_video(**kwargs):
         calls.append(kwargs)
         output_path = kwargs["output_path"]
         output_path.write_bytes(b"ok")
         return output_path
 
-    import walrus_tusk.core.rollout_visualization as viz_mod
+    import walrus_tusk
 
-    monkeypatch.setattr(viz_mod, "render_video", fake_render_video)
+    monkeypatch.setattr(walrus_tusk, "render_rollout_video", fake_render_rollout_video)
 
     rendered = result.create_visuals(
         output_dir=tmp_path,

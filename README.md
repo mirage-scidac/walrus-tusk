@@ -48,6 +48,10 @@ conda run -n walrus-tusk python -m pytest -q tests/core
 
 For domain-specific tests (data conversion, metrics, visualizers), run the test suite provided by the specialization package that depends on `walrus-tusk`.
 
+## Config details
+See [configs.md](./docs/configs.md) for detailed information about config architectures.
+
+
 ## Common CLI commands
 
 Render an effective Walrus config from an experiment spec:

@@ -8,7 +8,7 @@ dataset:
   dataset_id: phase_field_steel_horizontal_v1
   local_cache_dir: notebooks/.cache/demo_phase_field/cache
   channel_metadata:
-    schema_path: src/walrus_tusk/phase_field/configs/schema/phase_field_schema.yaml
+    schema_path: notebooks/configs/phase_field_schema.yaml
 
 # This demo starts from the tiny random architecture. To fine-tune from a
 # pretrained Walrus checkpoint instead, replace this block with:

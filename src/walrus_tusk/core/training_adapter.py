@@ -11,6 +11,7 @@ from typing import Any
 from omegaconf import DictConfig, OmegaConf, open_dict
 import torch
 
+from walrus_tusk.core.artifacts import relative_artifact_path
 from walrus_tusk.core.config import ResolvedExperimentConfig, write_yaml
 from walrus_tusk.core.schema import (
     FieldSchema,
@@ -403,6 +404,7 @@ def _manifest_payload(
     training_cfg = resolved.experiment_cfg.get("training", {})
     return {
         "adapter_version": 1,
+        "artifact_layout_version": 1,
         "dry_run": dry_run,
         "base_config": resolved.base_config_name,
         "base_config_path": str(resolved.base_config_path),
@@ -426,6 +428,64 @@ def _manifest_payload(
         "cpu_compat_shim_enabled": cpu_compat_shim_enabled,
         **adapter_metadata,
     }
+
+
+def _portable_manifest_payload(
+    manifest: dict[str, Any],
+    *,
+    manifest_path: Path,
+    resolved: ResolvedExperimentConfig,
+    checkpoint_path: Path | None,
+) -> dict[str, Any]:
+    payload = dict(manifest)
+    effective_config = relative_artifact_path(
+        resolved.effective_config_path,
+        manifest_path=manifest_path,
+    )
+    restart_config = relative_artifact_path(
+        resolved.restart_config_path,
+        manifest_path=manifest_path,
+    )
+    latest_checkpoint = relative_artifact_path(
+        checkpoint_path,
+        manifest_path=manifest_path,
+    )
+    payload["manifest_path"] = str(manifest_path)
+    paths = {
+        "effective_config": effective_config,
+        "effective_walrus_config": effective_config,
+        "walrus_config": effective_config,
+        "restart_config": restart_config,
+    }
+    if latest_checkpoint is not None:
+        paths["latest_checkpoint"] = latest_checkpoint
+    payload["paths"] = paths
+    schema_path = payload.get("schema_path")
+    if isinstance(schema_path, str) and schema_path:
+        portable_schema_path = relative_artifact_path(
+            Path(schema_path),
+            manifest_path=manifest_path,
+        )
+        payload["schema_path"] = portable_schema_path
+        payload["paths"]["schema"] = portable_schema_path
+    converted_root = payload.get("converted_root")
+    if isinstance(converted_root, str) and converted_root:
+        portable_converted_root = relative_artifact_path(
+            Path(converted_root),
+            manifest_path=manifest_path,
+        )
+        payload["converted_root"] = portable_converted_root
+        payload["paths"]["converted_root"] = portable_converted_root
+    payload["effective_config_path"] = effective_config
+    payload["effective_walrus_config_path"] = effective_config
+    payload["walrus_config_path"] = effective_config
+    payload["restart_config_path"] = restart_config
+    payload["latest_checkpoint_path"] = latest_checkpoint
+    payload["experiment_dir"] = relative_artifact_path(
+        resolved.experiment_dir,
+        manifest_path=manifest_path,
+    )
+    return payload
 
 
 def write_run_artifacts(
@@ -464,10 +524,27 @@ def write_run_artifacts(
         cpu_compat_shim_enabled=cpu_compat_shim_enabled,
     )
     manifest["effective_config_hash"] = effective_hash
-    write_yaml(resolved.manifest_path, manifest)
+    write_yaml(
+        resolved.manifest_path,
+        _portable_manifest_payload(
+            manifest,
+            manifest_path=resolved.manifest_path,
+            resolved=resolved,
+            checkpoint_path=checkpoint_path,
+        ),
+    )
     if checkpoint_path is not None:
         sidecar_dir = checkpoint_path if checkpoint_path.is_dir() else checkpoint_path.parent
-        write_yaml(sidecar_dir / "walrus_tusk_manifest.yaml", manifest)
+        sidecar_manifest_path = sidecar_dir / "walrus_tusk_manifest.yaml"
+        write_yaml(
+            sidecar_manifest_path,
+            _portable_manifest_payload(
+                manifest,
+                manifest_path=sidecar_manifest_path,
+                resolved=resolved,
+                checkpoint_path=checkpoint_path,
+            ),
+        )
     report = {
         "checkpoint_path": str(checkpoint_path.resolve()) if checkpoint_path is not None else None,
         "report_path": str(resolved.report_path),

@@ -63,7 +63,12 @@ def test_resolve_dump_field_names_falls_back_to_effective_config(tmp_path: Path)
         encoding="utf-8",
     )
 
-    assert viz_mod.resolve_dump_field_names({"effective_config_path": str(effective_config)}) == [
+    assert viz_mod.resolve_dump_field_names(
+        {
+            "manifest_path": str(tmp_path / "walrus_tusk_manifest.yaml"),
+            "effective_config_path": str(effective_config),
+        }
+    ) == [
         "temperature",
         "damage",
     ]

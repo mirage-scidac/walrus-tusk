@@ -95,7 +95,7 @@ Rendered artifacts are written under `experiment.output_dir / experiment.name`:
 | --- | --- |
 | `effective_config.yaml` | Final Walrus config passed to Trainer. |
 | `restart_config.yaml` | Small resume-oriented walrus-tusk config. |
-| `walrus_tusk_manifest.yaml` | Provenance, schema, paths, and checkpoint metadata. |
+| `walrus_tusk_manifest.yaml` | Provenance, schema, portable artifact paths, and checkpoint metadata. |
 | `finetune_report.json` | Machine-readable run summary. |
 
 
@@ -110,10 +110,10 @@ walrus-tusk rollout \
 ```
 
 The standalone rollout config can be minimal. It does not need to duplicate the
-fine-tuning experiment YAML because the manifest points back to the rendered
-Walrus `effective_config.yaml` used for training. `run_rollout` requires a
-checkpoint path and a training manifest, supplied either in `inference` or by CLI
-flags:
+fine-tuning experiment YAML because the manifest resolves the rendered Walrus
+`effective_config.yaml` used for training. `run_rollout` requires a checkpoint
+path and a training manifest, supplied either in `inference`, by CLI flags, or
+as a `walrus_tusk_manifest.yaml` sidecar:
 
 ```yaml
 inference:
@@ -123,7 +123,12 @@ inference:
 
 `manifest_path` may be omitted when `walrus_tusk_manifest.yaml`,
 `walrus_tusk_manifest.yml`, or `walrus_tusk_manifest.json` is next to the
-checkpoint directory or one of its parents. Optional rollout-only settings are:
+checkpoint directory or one of its parents. Manifest artifact paths are resolved
+relative to the manifest file first, so an experiment directory can be renamed
+or moved as a unit without breaking rollout. Older manifests with absolute
+paths are still accepted; if an absolute path is stale, walrus-tusk also checks
+nearby parent directories for the same artifact filename. Optional rollout-only
+settings are:
 
 ```yaml
 inference:
@@ -136,8 +141,8 @@ inference:
   visualization_field: damage
 ```
 
-If `output_dir` is omitted, rollout artifacts are written to
-`<manifest experiment_dir>/rollout`. If `max_rollout_steps` is omitted, the
+If `output_dir` is omitted, rollout artifacts are written to the manifest-local
+experiment directory under `rollout/`. If `max_rollout_steps` is omitted, the
 rollout uses the value from the saved effective Walrus config. Set
 `generate_rollout_visuals: true` to render videos from the new rollout dumps;
 `rollout_visualization_format` may be `gif`, `mp4`, `both`, or `none`, and
@@ -157,6 +162,10 @@ walrus-tusk render-rollout-video \
   --visualization-field damage \
   --image-output-dir outputs/walrus_tusk/thermal_demo_finetune/viz/phase_field/full_trajectory_dumps/damage_frames
 ```
+
+When `--visualization-field` is used, `render-rollout-video` resolves the field
+channel from `variable_field_names` in the manifest. `--manifest-path` may be
+omitted when a `walrus_tusk_manifest.yaml` exists at or above the dump path.
 
 
 

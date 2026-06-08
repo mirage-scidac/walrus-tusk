@@ -103,6 +103,61 @@ def test_run_rollout_uses_manifest_and_walrus_validation(tmp_path: Path, monkeyp
     assert walrus_cfg.trainer.max_rollout_steps == 2
 
 
+def test_run_rollout_recovers_effective_config_from_moved_sidecar_manifest(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    checkpoint_dir = tmp_path / "experiment" / "checkpoints" / "last"
+    checkpoint_dir.mkdir(parents=True)
+    torch.save({"epoch": 1}, checkpoint_dir / "metadata.pt")
+    torch.save({"app": {"model": {}}}, checkpoint_dir / "full_checkpoint.pt")
+    effective_config = tmp_path / "experiment" / "effective_config.yaml"
+    _write_effective_config(effective_config)
+    manifest_path = checkpoint_dir / "walrus_tusk_manifest.yaml"
+    manifest_path.write_text(
+        yaml.safe_dump(
+            {
+                "effective_config_path": "/old/location/effective_config.yaml",
+                "experiment_dir": "../..",
+                "variable_field_names": ["thermal_marker"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    rollout_cfg = tmp_path / "rollout.yaml"
+    rollout_cfg.write_text(
+        yaml.safe_dump({"inference": {"checkpoint_path": str(checkpoint_dir)}}),
+        encoding="utf-8",
+    )
+    calls: dict[str, object] = {}
+
+    monkeypatch.setattr(rollout_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(
+        rollout_mod.walrus_train_module,
+        "configure_experiment",
+        lambda cfg, rank, is_distributed: (
+            cfg,
+            "unit",
+            str(tmp_path / "experiment" / "rollout"),
+            str(tmp_path / "experiment" / "rollout" / "checkpoints"),
+            str(tmp_path / "experiment" / "rollout" / "artifacts"),
+            str(tmp_path / "experiment" / "rollout" / "viz"),
+            {},
+        ),
+    )
+
+    def fake_train(*args, **kwargs):
+        calls["args"] = args
+
+    monkeypatch.setattr(rollout_mod.walrus_train_module, "train", fake_train)
+
+    result = run_rollout(config_path=rollout_cfg)
+
+    assert result["effective_config_path"] == str(effective_config.resolve())
+    assert result["output_dir"] == str((tmp_path / "experiment" / "rollout").resolve())
+    assert calls["args"][0].folder_override == str((tmp_path / "experiment" / "rollout").resolve())
+
+
 def test_run_rollout_can_render_visualizations_from_new_rollout(
     tmp_path: Path,
     monkeypatch,

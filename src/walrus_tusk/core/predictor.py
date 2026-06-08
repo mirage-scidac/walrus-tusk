@@ -15,6 +15,10 @@ from walrus.trainer.checkpoints import CheckPointLoader
 
 from walrus_tusk.core.dataset import FieldDatasetMetadata
 from walrus_tusk.core.dataset_selector import PredictionSample
+from walrus_tusk.core.artifacts import (
+    find_manifest,
+    resolve_manifest_artifact_path,
+)
 from walrus_tusk.core.rollout import RolloutResult, resolve_return_fields
 
 
@@ -58,20 +62,6 @@ def _validate_checkpoint_dir(path: Path) -> None:
             "Checkpoint directory must contain full_checkpoint.pt or DCP .metadata: "
             f"{path}"
         )
-
-
-def _find_manifest(checkpoint_path: Path) -> Path | None:
-    roots = [checkpoint_path, *checkpoint_path.resolve().parents]
-    seen: set[Path] = set()
-    for root in roots:
-        if root in seen:
-            continue
-        seen.add(root)
-        for name in ("walrus_tusk_manifest.yaml", "walrus_tusk_manifest.yml", "walrus_tusk_manifest.json"):
-            candidate = root / name
-            if candidate.exists():
-                return candidate
-    return None
 
 
 def _field_indices_from_config(cfg: DictConfig) -> torch.Tensor:
@@ -186,12 +176,14 @@ def export_model_bundle(
     if not source_manifest.exists():
         raise FileNotFoundError(f"Manifest path does not exist: {source_manifest}")
     manifest = _load_yaml(source_manifest)
-    effective_raw = manifest.get("effective_config_path") or manifest.get("walrus_config_path")
-    if not isinstance(effective_raw, str) or not effective_raw:
-        raise ValueError("Manifest must include effective_config_path or walrus_config_path")
-    source_effective = Path(effective_raw).expanduser().resolve()
-    if not source_effective.exists():
-        raise FileNotFoundError(f"Effective config path does not exist: {source_effective}")
+    manifest.setdefault("manifest_path", str(source_manifest))
+    source_effective = resolve_manifest_artifact_path(
+        manifest,
+        manifest_path=source_manifest,
+        path_keys=("effective_config", "effective_walrus_config", "walrus_config"),
+        legacy_keys=("effective_config_path", "effective_walrus_config_path", "walrus_config_path"),
+        default_filenames=("effective_config.yaml",),
+    )
 
     root = Path(output_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -207,21 +199,36 @@ def export_model_bundle(
     target_effective = root / "effective_config.yaml"
     shutil.copy2(source_effective, target_effective)
 
-    schema_raw = manifest.get("schema_path")
     target_schema = None
-    if isinstance(schema_raw, str) and schema_raw:
-        schema_path = Path(schema_raw).expanduser().resolve()
-        if schema_path.exists():
-            target_schema = root / "schema.yaml"
-            shutil.copy2(schema_path, target_schema)
+    try:
+        schema_path = resolve_manifest_artifact_path(
+            manifest,
+            manifest_path=source_manifest,
+            path_keys=("schema",),
+            legacy_keys=("schema_path",),
+        )
+    except (ValueError, FileNotFoundError):
+        schema_path = None
+    if schema_path is not None:
+        target_schema = root / "schema.yaml"
+        shutil.copy2(schema_path, target_schema)
 
     bundled_manifest = dict(manifest)
-    bundled_manifest["effective_config_path"] = str(target_effective)
-    bundled_manifest["effective_walrus_config_path"] = str(target_effective)
-    bundled_manifest["walrus_config_path"] = str(target_effective)
-    bundled_manifest["latest_checkpoint_path"] = str(target_checkpoint)
+    bundled_manifest["manifest_path"] = "walrus_tusk_manifest.yaml"
+    bundled_manifest["artifact_layout_version"] = 1
+    bundled_manifest["paths"] = {
+        "effective_config": "effective_config.yaml",
+        "effective_walrus_config": "effective_config.yaml",
+        "walrus_config": "effective_config.yaml",
+        "latest_checkpoint": "checkpoint" if copy_checkpoint else str(target_checkpoint),
+    }
+    bundled_manifest["effective_config_path"] = "effective_config.yaml"
+    bundled_manifest["effective_walrus_config_path"] = "effective_config.yaml"
+    bundled_manifest["walrus_config_path"] = "effective_config.yaml"
+    bundled_manifest["latest_checkpoint_path"] = "checkpoint" if copy_checkpoint else str(target_checkpoint)
     if target_schema is not None:
-        bundled_manifest["schema_path"] = str(target_schema)
+        bundled_manifest["paths"]["schema"] = "schema.yaml"
+        bundled_manifest["schema_path"] = "schema.yaml"
     _write_yaml(target_manifest, bundled_manifest)
 
     model_card = {
@@ -324,7 +331,7 @@ class WalrusPredictor:
         if manifest_path is not None:
             resolved_manifest_path = Path(manifest_path).expanduser().resolve()
             manifest = _load_yaml(resolved_manifest_path)
-            manifest.setdefault("manifest_path", str(resolved_manifest_path))
+            manifest["manifest_path"] = str(resolved_manifest_path)
         else:
             manifest = cls._manifest_from_config(cfg, cfg_path)
         device_obj = _device_from_arg(device)
@@ -354,18 +361,25 @@ class WalrusPredictor:
         manifest_file = (
             Path(manifest_path).expanduser().resolve()
             if manifest_path is not None
-            else _find_manifest(ckpt_dir)
+            else find_manifest(ckpt_dir)
         )
         if manifest_file is None:
             raise ValueError("WalrusPredictor.load requires a manifest_path or checkpoint sidecar.")
         manifest = _load_yaml(manifest_file)
-        manifest.setdefault("manifest_path", str(manifest_file))
-        effective_raw = effective_config_path or manifest.get("effective_config_path") or manifest.get("walrus_config_path")
-        if not isinstance(effective_raw, (str, Path)) or not str(effective_raw):
-            raise ValueError("Predictor requires effective_config_path or walrus_config_path.")
-        cfg = OmegaConf.load(Path(effective_raw).expanduser().resolve())
+        manifest["manifest_path"] = str(manifest_file)
+        if effective_config_path is not None:
+            cfg_path = Path(effective_config_path).expanduser().resolve()
+        else:
+            cfg_path = resolve_manifest_artifact_path(
+                manifest,
+                manifest_path=manifest_file,
+                path_keys=("effective_config", "effective_walrus_config", "walrus_config"),
+                legacy_keys=("effective_config_path", "effective_walrus_config_path", "walrus_config_path"),
+                default_filenames=("effective_config.yaml",),
+            )
+        cfg = OmegaConf.load(cfg_path)
         if not isinstance(cfg, DictConfig):
-            raise ValueError(f"Expected Walrus DictConfig at {effective_raw}")
+            raise ValueError(f"Expected Walrus DictConfig at {cfg_path}")
         device_obj = _device_from_arg(device)
         model = cls._instantiate_model(cfg, manifest)
         cls._load_weights(model=model, cfg=cfg, checkpoint_path=ckpt_dir, manifest=manifest)
@@ -411,6 +425,11 @@ class WalrusPredictor:
                 "data.field_index_map_override in the effective config."
             )
         return {
+            "artifact_layout_version": 1,
+            "paths": {
+                "effective_config": str(config_path),
+                "walrus_config": str(config_path),
+            },
             "effective_config_path": str(config_path),
             "walrus_config_path": str(config_path),
             "dataset_id": str(cfg.get("data", {}).get("wandb_data_name", "unknown_dataset")),

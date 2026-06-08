@@ -290,7 +290,8 @@ def test_render_config_writes_effective_config_and_optional_copy(tmp_path: Path)
     assert effective_cfg["walrus_tusk"]["source_experiment_config_path"] == str(cfg_path.resolve())
     assert effective_cfg["walrus_tusk"]["config_generation_mode"] == "walrus_tusk_adapter_v1"
     manifest_payload = yaml.safe_load(Path(result["manifest_path"]).read_text(encoding="utf-8"))
-    assert manifest_payload["effective_walrus_config_path"] == result["effective_config_path"]
+    assert manifest_payload["paths"]["effective_walrus_config"] == "effective_config.yaml"
+    assert manifest_payload["effective_walrus_config_path"] == "effective_config.yaml"
 
 
 def test_rendered_config_precedence_keeps_low_level_overrides_until_adapter_writes(tmp_path: Path) -> None:

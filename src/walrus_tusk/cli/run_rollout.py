@@ -10,6 +10,7 @@ from omegaconf import DictConfig, OmegaConf, open_dict
 import torch
 
 from walrus_tusk.api import render_rollout_visuals
+from walrus_tusk.core.artifacts import find_manifest, resolve_manifest_artifact_path
 from walrus_tusk.core.rollout_visualization import rollout_visualization_formats
 
 import walrus.train as walrus_train_module
@@ -76,21 +77,6 @@ def _inference_config(config_path: Path) -> dict[str, Any]:
     return inference_cfg
 
 
-def _find_manifest(checkpoint_path: Path) -> Path | None:
-    roots = [checkpoint_path if checkpoint_path.is_dir() else checkpoint_path.parent]
-    roots.extend(checkpoint_path.resolve().parents)
-    seen: set[Path] = set()
-    for root in roots:
-        if root in seen:
-            continue
-        seen.add(root)
-        for name in ("walrus_tusk_manifest.yaml", "walrus_tusk_manifest.yml", "walrus_tusk_manifest.json"):
-            candidate = root / name
-            if candidate.exists():
-                return candidate
-    return None
-
-
 def _resolve_inputs(
     *,
     config_path: Path,
@@ -107,7 +93,7 @@ def _resolve_inputs(
     if not checkpoint_path.exists():
         raise FileNotFoundError(f"Rollout checkpoint path does not exist: {checkpoint_path}")
     manifest_raw = manifest_path_override or inference_cfg.get("manifest_path") or inference_cfg.get("training_manifest_path")
-    manifest_path = Path(manifest_raw).expanduser().resolve() if isinstance(manifest_raw, str) and manifest_raw else _find_manifest(checkpoint_path)
+    manifest_path = Path(manifest_raw).expanduser().resolve() if isinstance(manifest_raw, str) and manifest_raw else find_manifest(checkpoint_path)
     if manifest_path is None:
         raise ValueError("Rollout requires a walrus_tusk_manifest.yaml sidecar or --manifest-path")
     output_dir_raw = output_dir_override or inference_cfg.get("output_dir")
@@ -202,14 +188,30 @@ def run_rollout(
         max_rollout_steps_override=max_rollout_steps_override,
     )
     manifest = _load_manifest(manifest_path)
-    effective_config = manifest.get("effective_config_path") or manifest.get("walrus_config_path")
-    if not isinstance(effective_config, str) or not effective_config:
-        raise ValueError("Manifest must include effective_config_path or walrus_config_path")
-    walrus_cfg = OmegaConf.load(Path(effective_config).expanduser().resolve())
+    manifest["manifest_path"] = str(manifest_path)
+    effective_config_path = resolve_manifest_artifact_path(
+        manifest,
+        manifest_path=manifest_path,
+        path_keys=("effective_config", "effective_walrus_config", "walrus_config"),
+        legacy_keys=("effective_config_path", "effective_walrus_config_path", "walrus_config_path"),
+        default_filenames=("effective_config.yaml",),
+    )
+    walrus_cfg = OmegaConf.load(effective_config_path)
     if not isinstance(walrus_cfg, DictConfig):
-        raise ValueError(f"Expected Walrus DictConfig at {effective_config}")
+        raise ValueError(f"Expected Walrus DictConfig at {effective_config_path}")
     if output_dir is None:
-        output_dir = Path(str(manifest.get("experiment_dir", checkpoint_path.parent))).resolve() / "rollout"
+        try:
+            experiment_dir = resolve_manifest_artifact_path(
+                manifest,
+                manifest_path=manifest_path,
+                path_keys=("experiment_dir",),
+                legacy_keys=("experiment_dir",),
+                default_filenames=(),
+                must_exist=False,
+            )
+        except ValueError:
+            experiment_dir = manifest_path.parent
+        output_dir = experiment_dir / "rollout"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     with open_dict(walrus_cfg):
@@ -309,7 +311,7 @@ def run_rollout(
     result = {
         "checkpoint_path": str(checkpoint_path),
         "manifest_path": str(manifest_path),
-        "effective_config_path": str(effective_config),
+        "effective_config_path": str(effective_config_path),
         "output_dir": str(output_dir),
         "max_rollout_steps": max_rollout_steps,
     }

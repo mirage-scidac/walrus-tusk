@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from walrus_tusk.core.rendering import render_walrus_config
+from walrus_tusk.core.artifacts import resolve_manifest_artifact_path
 from walrus_tusk.core.config import _load_yaml
 from walrus_tusk.api import render_rollout_visuals
 from walrus_tusk.core.rollout_visualization import (
@@ -44,12 +45,20 @@ def _finetune_visualization_source(finetune_result: dict[str, Any]) -> dict[str,
         _log(f"Warning: could not read manifest for training visualizations: {exc}")
         return {}
 
-    experiment_dir = manifest.get("experiment_dir")
-    if not isinstance(experiment_dir, str) or not experiment_dir:
-        return {}
+    manifest["manifest_path"] = str(manifest_path)
+    try:
+        experiment_dir = resolve_manifest_artifact_path(
+            manifest,
+            manifest_path=manifest_path,
+            path_keys=("experiment_dir",),
+            legacy_keys=("experiment_dir",),
+            must_exist=False,
+        )
+    except ValueError:
+        experiment_dir = manifest_path.parent
     return {
         "manifest_path": str(manifest_path),
-        "output_dir": experiment_dir,
+        "output_dir": str(experiment_dir),
     }
 
 
@@ -68,7 +77,9 @@ def _render_walrus_dump_visualizations(
     manifest_path_raw = rollout_result.get("manifest_path")
     manifest = None
     if isinstance(manifest_path_raw, str) and manifest_path_raw:
-        manifest = _load_yaml(Path(manifest_path_raw).expanduser().resolve())
+        manifest_path = Path(manifest_path_raw).expanduser().resolve()
+        manifest = _load_yaml(manifest_path)
+        manifest["manifest_path"] = str(manifest_path)
     return bool(
         render_rollout_visuals(
             output_dir=output_dir,

@@ -91,12 +91,10 @@ def test_export_model_bundle_copies_checkpoint_and_metadata(tmp_path: Path) -> N
     bundled_manifest = yaml.safe_load(
         (output_dir / "walrus_tusk_manifest.yaml").read_text(encoding="utf-8")
     )
-    assert bundled_manifest["effective_config_path"] == str(
-        (output_dir / "effective_config.yaml").resolve()
-    )
-    assert bundled_manifest["latest_checkpoint_path"] == str(
-        (output_dir / "checkpoint").resolve()
-    )
+    assert bundled_manifest["paths"]["effective_config"] == "effective_config.yaml"
+    assert bundled_manifest["effective_config_path"] == "effective_config.yaml"
+    assert bundled_manifest["latest_checkpoint_path"] == "checkpoint"
+    assert bundled_manifest["schema_path"] == "schema.yaml"
     card = yaml.safe_load((output_dir / "model_card.yaml").read_text(encoding="utf-8"))
     assert card["format"] == "walrus_tusk_model_bundle"
     assert card["variable_field_names"] == ["damage"]

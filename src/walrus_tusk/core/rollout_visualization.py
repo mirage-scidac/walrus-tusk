@@ -7,6 +7,7 @@ import warnings
 
 import numpy as np
 
+from walrus_tusk.core.artifacts import resolve_manifest_artifact_path
 from walrus_tusk.core.dump_discovery import (
     _latest_walrus_prediction_dump,
     _matching_reference_dump,
@@ -56,14 +57,23 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _effective_config_path_from_manifest(manifest: dict[str, Any]) -> Path:
-    raw_path = manifest.get("effective_config_path") or manifest.get("effective_walrus_config_path")
+def _manifest_path_from_payload(manifest: dict[str, Any]) -> Path:
+    raw_path = manifest.get("manifest_path")
     if not isinstance(raw_path, str) or not raw_path:
-        raise ValueError("Manifest must include effective_config_path or effective_walrus_config_path.")
-    path = Path(raw_path).expanduser().resolve()
-    if not path.exists():
-        raise FileNotFoundError(f"Effective config path does not exist: {path}")
-    return path
+        raise ValueError(
+            "Manifest must include variable_field_names or manifest_path for effective config lookup."
+        )
+    return Path(raw_path).expanduser().resolve()
+
+
+def _effective_config_path_from_manifest(manifest: dict[str, Any]) -> Path:
+    return resolve_manifest_artifact_path(
+        manifest,
+        manifest_path=_manifest_path_from_payload(manifest),
+        path_keys=("effective_config", "effective_walrus_config", "walrus_config"),
+        legacy_keys=("effective_config_path", "effective_walrus_config_path", "walrus_config_path"),
+        default_filenames=("effective_config.yaml",),
+    )
 
 
 def _field_names_from_mapping(payload: dict[str, Any], *, source: str) -> list[str] | None:
@@ -102,7 +112,7 @@ def visualization_channel_index(
 ) -> int:
     if manifest is None:
         raise ValueError(
-            "Rollout visualization requires a manifest with variable_field_names or an effective_config_path."
+            "Rollout visualization requires a manifest with variable_field_names or a resolvable effective config."
         )
     if default_channel_on_missing_fields and log is not None:
         log("Ignoring deprecated default_channel_on_missing_fields=True; channel order is required.")

@@ -8,6 +8,7 @@ from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import run_rollout
+from walrus_tusk.core.artifacts import find_manifest
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.predictor import export_model_bundle
 from walrus_tusk.core.rollout_visualization import _load_yaml, visualization_channel_index
@@ -141,12 +142,19 @@ def _handle_render_rollout_video(args: argparse.Namespace) -> None:
     )
     channel_index = args.channel_index
     if args.visualization_field is not None:
-        if args.manifest_path is None:
+        manifest_path = (
+            Path(args.manifest_path).expanduser().resolve()
+            if args.manifest_path is not None
+            else find_manifest(ypred_path)
+        )
+        if manifest_path is None:
             raise ValueError(
-                "render-rollout-video requires --manifest-path when using --visualization-field"
+                "render-rollout-video requires --manifest-path or a nearby walrus_tusk_manifest when using --visualization-field"
             )
+        manifest = _load_yaml(manifest_path)
+        manifest["manifest_path"] = str(manifest_path)
         channel_index = visualization_channel_index(
-            manifest=_load_yaml(Path(args.manifest_path).expanduser().resolve()),
+            manifest=manifest,
             visualization_field=args.visualization_field,
         )
     rendered = render_rollout_video(

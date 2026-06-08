@@ -111,3 +111,41 @@ def test_unified_cli_render_rollout_video_resolves_visualization_field(
 
     assert calls["channel_index"] == 1
     assert calls["image_output_dir"] == tmp_path / "frames"
+
+
+def test_unified_cli_render_rollout_video_discovers_manifest_for_visualization_field(
+    tmp_path: Path, monkeypatch
+) -> None:
+    calls = {}
+    dump_dir = tmp_path / "viz" / "valid" / "full_trajectory_dumps"
+    dump_dir.mkdir(parents=True)
+    ypred = dump_dir / "ypred_sample.npy"
+    yref = dump_dir / "yref_sample.npy"
+    ypred.write_bytes(b"")
+    yref.write_bytes(b"")
+    (tmp_path / "walrus_tusk_manifest.yaml").write_text(
+        "variable_field_names: [temperature, damage]\n",
+        encoding="utf-8",
+    )
+
+    def fake_render_rollout_video(**kwargs):
+        calls.update(kwargs)
+        return kwargs["output_path"]
+
+    monkeypatch.setattr(cli_main, "render_rollout_video", fake_render_rollout_video)
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "render-rollout-video",
+            "--ypred-path",
+            str(ypred),
+            "--output",
+            str(tmp_path / "out.mp4"),
+            "--visualization-field",
+            "damage",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["channel_index"] == 1

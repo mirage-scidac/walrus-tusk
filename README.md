@@ -87,8 +87,10 @@ Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps:
 ```bash
 walrus-tusk render-rollout-video \
   --dump-dir outputs/run/viz/phase_field/full_trajectory_dumps \
+  --manifest-path outputs/run/walrus_tusk_manifest.yaml \
   --output outputs/run/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4 \
-  --channel-index 0
+  --visualization-field damage \
+  --image-output-dir outputs/run/viz/phase_field/full_trajectory_dumps/damage_frames
 ```
 
 Export a trained checkpoint bundle for downstream inference:
@@ -147,6 +149,7 @@ render_rollout_video(
     ypred_path="outputs/run/viz/phase_field/full_trajectory_dumps/ypred_dataset_valid_epoch1_rank0_0.npy",
     output_path="outputs/run/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4",
     channel_index=0,
+    image_output_dir="outputs/run/viz/phase_field/full_trajectory_dumps/damage_frames",
 )
 ```
 

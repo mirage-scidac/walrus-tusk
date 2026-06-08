@@ -30,6 +30,7 @@ def render_rollout_video(
     vmin: float | None = None,
     vmax: float | None = None,
     error_vmax: float | None = None,
+    image_output_dir: str | Path | None = None,
 ) -> Path:
     """Render a comparison video from prediction/reference rollout dumps."""
 
@@ -57,6 +58,11 @@ def render_rollout_video(
         vmin=vmin,
         vmax=vmax,
         error_vmax=error_vmax,
+        image_output_dir=(
+            Path(image_output_dir).expanduser().resolve()
+            if image_output_dir is not None
+            else None
+        ),
     )
 
 
@@ -149,6 +155,7 @@ class RolloutVisualization:
         vmin: float | None = None,
         vmax: float | None = None,
         error_vmax: float | None = None,
+        image_output_dir: str | Path | None = None,
     ) -> Path:
         return render_rollout_video(
             ypred_path=self.ypred_path,
@@ -168,4 +175,5 @@ class RolloutVisualization:
             vmin=vmin,
             vmax=vmax,
             error_vmax=error_vmax,
+            image_output_dir=image_output_dir,
         )

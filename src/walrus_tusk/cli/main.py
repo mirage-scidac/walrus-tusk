@@ -10,6 +10,7 @@ from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import run_rollout
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.predictor import export_model_bundle
+from walrus_tusk.core.rollout_visualization import _load_yaml, visualization_channel_index
 from walrus_tusk.core.sweeps import build_sweep
 
 
@@ -46,9 +47,12 @@ def build_parser() -> argparse.ArgumentParser:
     video_parser.add_argument("--ypred-path", default=None)
     video_parser.add_argument("--yref-path", default=None)
     video_parser.add_argument("--dump-dir", default=None)
+    video_parser.add_argument("--manifest-path", "--training-manifest-path", dest="manifest_path", default=None)
     video_parser.add_argument("--output", required=True)
     video_parser.add_argument("--sample-index", type=int, default=0)
     video_parser.add_argument("--channel-index", type=int, default=0)
+    video_parser.add_argument("--visualization-field", default=None)
+    video_parser.add_argument("--image-output-dir", default=None)
     video_parser.add_argument("--start", type=int, default=0)
     video_parser.add_argument("--stop", type=int, default=None)
     video_parser.add_argument("--stride", type=int, default=1)
@@ -135,19 +139,32 @@ def _handle_render_rollout_video(args: argparse.Namespace) -> None:
         if args.yref_path is not None
         else _matching_reference_dump(ypred_path)
     )
+    channel_index = args.channel_index
+    if args.visualization_field is not None:
+        if args.manifest_path is None:
+            raise ValueError(
+                "render-rollout-video requires --manifest-path when using --visualization-field"
+            )
+        channel_index = visualization_channel_index(
+            manifest=_load_yaml(Path(args.manifest_path).expanduser().resolve()),
+            visualization_field=args.visualization_field,
+        )
     rendered = render_rollout_video(
         ypred_path=ypred_path,
         yref_path=yref_path,
         output_path=Path(args.output),
         sample_index=args.sample_index,
-        channel_index=args.channel_index,
+        channel_index=channel_index,
         start=args.start,
         stop=args.stop,
         stride=args.stride,
         fps=args.fps,
         speed=args.speed,
+        image_output_dir=Path(args.image_output_dir) if args.image_output_dir else None,
     )
     print(f"rollout_video_path: {rendered}")
+    if args.image_output_dir:
+        print(f"rollout_image_dir: {Path(args.image_output_dir)}")
 
 
 def _handle_export_model(args: argparse.Namespace) -> None:

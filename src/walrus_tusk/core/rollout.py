@@ -122,6 +122,7 @@ class RolloutResult:
         start: int = 0,
         stop: int | None = None,
         stride: int = 1,
+        image_output_dir: str | Path | None = None,
     ) -> list[Path]:
         if not self.references:
             raise ValueError("Cannot create comparison visuals without reference fields.")
@@ -149,6 +150,11 @@ class RolloutResult:
                     start=start,
                     stop=stop,
                     stride=stride,
+                    image_output_dir=(
+                        Path(image_output_dir) / fmt
+                        if image_output_dir is not None
+                        else None
+                    ),
                 )
             )
         return rendered

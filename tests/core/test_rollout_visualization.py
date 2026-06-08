@@ -113,3 +113,51 @@ def test_render_video_truncates_to_shared_prediction_reference_horizon(
     assert rendered == out_path
     assert out_path.exists()
     assert rendered_steps == list(range(13))
+
+
+def test_render_video_writes_individual_panel_images(tmp_path: Path, monkeypatch) -> None:
+    pred = np.ones((1, 2, 4, 4, 1), dtype=np.float32)
+    ref = np.zeros((1, 2, 4, 4, 1), dtype=np.float32)
+    ypred_path = tmp_path / "ypred.npy"
+    yref_path = tmp_path / "yref.npy"
+    out_path = tmp_path / "out.mp4"
+    frame_dir = tmp_path / "frames"
+    np.save(ypred_path, pred)
+    np.save(yref_path, ref)
+
+    monkeypatch.setattr(viz_mod, "_render_comparison_png", lambda **kwargs: b"fake-png")
+    monkeypatch.setattr(
+        viz_mod,
+        "_rendered_images_from_png_bytes",
+        lambda blobs: [np.zeros((2, 2, 3), dtype=np.uint8) for _ in blobs],
+    )
+    monkeypatch.setattr(
+        viz_mod,
+        "_write_video",
+        lambda output_path, rendered_images, fps, speed: output_path.write_bytes(b"ok"),
+    )
+    monkeypatch.setattr(
+        viz_mod,
+        "_render_panel_png",
+        lambda **kwargs: kwargs["title"].encode("utf-8"),
+    )
+
+    rendered = viz_mod.render_video(
+        ypred_path=ypred_path,
+        yref_path=yref_path,
+        output_path=out_path,
+        image_output_dir=frame_dir,
+    )
+
+    assert rendered == out_path
+    assert out_path.exists()
+    expected_names = {
+        "step_000000_ground_truth.png",
+        "step_000000_predicted.png",
+        "step_000000_error.png",
+        "step_000001_ground_truth.png",
+        "step_000001_predicted.png",
+        "step_000001_error.png",
+    }
+    assert {path.name for path in frame_dir.iterdir()} == expected_names
+    assert (frame_dir / "step_000001_error.png").read_bytes() == b"error step 1"

@@ -78,8 +78,10 @@ loading a model:
 ```bash
 walrus-tusk render-rollout-video \
   --dump-dir outputs/walrus_tusk/thermal_demo_finetune/viz/phase_field/full_trajectory_dumps \
+  --manifest-path outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml \
   --output outputs/walrus_tusk/thermal_demo_finetune/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4 \
-  --channel-index 0
+  --visualization-field damage \
+  --image-output-dir outputs/walrus_tusk/thermal_demo_finetune/viz/phase_field/full_trajectory_dumps/damage_frames
 ```
 
 ## Experiment YAML Reference

@@ -231,6 +231,42 @@ def _render_comparison_png(
     return buffer.getvalue()
 
 
+def _render_panel_png(
+    *,
+    image: np.ndarray,
+    title: str,
+    cmap: str,
+    vmin: float,
+    vmax: float,
+    fig_width: float,
+    fig_height: float,
+    dpi: int,
+) -> bytes:
+    try:
+        import matplotlib.pyplot as plt  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "matplotlib is required for image rendering. Install with `pip install matplotlib`."
+        ) from exc
+
+    fig, ax = plt.subplots(figsize=(fig_width, fig_height), constrained_layout=True)
+    im = ax.imshow(
+        image,
+        cmap=cmap,
+        origin="lower",
+        vmin=vmin,
+        vmax=vmax,
+    )
+    ax.set_title(title)
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    buffer = BytesIO()
+    fig.savefig(buffer, format="png", dpi=dpi)
+    plt.close(fig)
+    return buffer.getvalue()
+
+
 def _rendered_images_from_png_bytes(rendered_png_bytes: list[bytes]) -> list[np.ndarray]:
     try:
         import imageio.v2 as imageio  # type: ignore
@@ -239,6 +275,11 @@ def _rendered_images_from_png_bytes(rendered_png_bytes: list[bytes]) -> list[np.
             "imageio is required for video output. Install with `pip install imageio[ffmpeg]`."
         ) from exc
     return [np.asarray(imageio.imread(BytesIO(blob))) for blob in rendered_png_bytes]
+
+
+def _write_png(path: Path, png_bytes: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png_bytes)
 
 
 def _sanitize_for_display(frame: np.ndarray, *, fill_value: float) -> np.ndarray:
@@ -276,6 +317,47 @@ def _write_video(output_path: Path, rendered_images: list[np.ndarray], *, fps: f
         imageio.mimsave(output_path, rendered_images, fps=effective_fps)
 
 
+def _write_panel_images(
+    *,
+    image_output_dir: Path,
+    pred_frames: list[np.ndarray],
+    ref_frames: list[np.ndarray],
+    errors: list[np.ndarray],
+    start: int,
+    stride: int,
+    cmap: str,
+    vmin: float,
+    vmax: float,
+    error_vmax: float,
+    fig_width: float,
+    fig_height: float,
+    dpi: int,
+) -> None:
+    for idx, (pred_frame, ref_frame, error_frame) in enumerate(
+        zip(pred_frames, ref_frames, errors)
+    ):
+        step = start + idx * stride
+        panels = (
+            ("ground_truth", ref_frame, cmap, vmin, vmax),
+            ("predicted", pred_frame, cmap, vmin, vmax),
+            ("error", error_frame, "magma", 0.0, error_vmax),
+        )
+        for name, image, panel_cmap, panel_vmin, panel_vmax in panels:
+            _write_png(
+                image_output_dir / f"step_{step:06d}_{name}.png",
+                _render_panel_png(
+                    image=image,
+                    title=f"{name.replace('_', ' ')} step {step}",
+                    cmap=panel_cmap,
+                    vmin=panel_vmin,
+                    vmax=panel_vmax,
+                    fig_width=fig_width,
+                    fig_height=fig_height,
+                    dpi=dpi,
+                ),
+            )
+
+
 def render_video(
     *,
     ypred_path: Path,
@@ -295,6 +377,7 @@ def render_video(
     vmin: float | None = None,
     vmax: float | None = None,
     error_vmax: float | None = None,
+    image_output_dir: Path | None = None,
 ) -> Path:
     pred = np.load(ypred_path)
     ref = np.load(yref_path)
@@ -369,6 +452,23 @@ def render_video(
     )
     if np.isclose(resolved_error_vmax, 0.0):
         resolved_error_vmax = 1e-6
+
+    if image_output_dir is not None:
+        _write_panel_images(
+            image_output_dir=image_output_dir,
+            pred_frames=pred_frames_clean,
+            ref_frames=ref_frames_clean,
+            errors=errors,
+            start=start,
+            stride=stride,
+            cmap=cmap,
+            vmin=resolved_vmin,
+            vmax=resolved_vmax,
+            error_vmax=resolved_error_vmax,
+            fig_width=fig_width / 3.0,
+            fig_height=fig_height,
+            dpi=dpi,
+        )
 
     rendered_png_bytes = [
         _render_comparison_png(

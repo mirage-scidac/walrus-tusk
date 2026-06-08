@@ -69,3 +69,50 @@ def test_unified_cli_render_rollout_video_uses_public_renderer(tmp_path: Path, m
     assert calls["ypred_path"] == ypred.resolve()
     assert calls["yref_path"] == yref.resolve()
     assert calls["channel_index"] == 3
+
+
+def test_unified_cli_render_rollout_video_resolves_visualization_field(
+    tmp_path: Path, monkeypatch
+) -> None:
+    calls = {}
+    ypred = tmp_path / "ypred_sample.npy"
+    yref = tmp_path / "yref_sample.npy"
+    manifest = tmp_path / "manifest.yaml"
+    effective_config = tmp_path / "effective.yaml"
+    ypred.write_bytes(b"")
+    yref.write_bytes(b"")
+    effective_config.write_text(
+        "walrus_tusk:\n  variable_field_names: [temperature, damage]\n",
+        encoding="utf-8",
+    )
+    manifest.write_text(
+        f"effective_config_path: {effective_config}\n",
+        encoding="utf-8",
+    )
+
+    def fake_render_rollout_video(**kwargs):
+        calls.update(kwargs)
+        return kwargs["output_path"]
+
+    monkeypatch.setattr(cli_main, "render_rollout_video", fake_render_rollout_video)
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "render-rollout-video",
+            "--ypred-path",
+            str(ypred),
+            "--output",
+            str(tmp_path / "out.mp4"),
+            "--manifest-path",
+            str(manifest),
+            "--visualization-field",
+            "damage",
+            "--image-output-dir",
+            str(tmp_path / "frames"),
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["channel_index"] == 1
+    assert calls["image_output_dir"] == tmp_path / "frames"

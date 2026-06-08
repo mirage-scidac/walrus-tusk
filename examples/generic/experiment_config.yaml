@@ -38,7 +38,10 @@ runtime:
   wandb: false
   wandb_project_name: walrus_generic_example
 
-outputs:
-  return_fields: [thermal_marker]
+pipeline:
+  run_post_train_rollout: false
+  generate_rollout_visuals_after_train: true
+  rollout_visualization_format: mp4
+  visualization_field: field_name
 
 walrus_overrides: {}

@@ -11,6 +11,10 @@ It provides:
 
 The package is intentionally domain-agnostic — domain-specific data conversion, schemas, and task losses should live in separate packages that depend on `walrus-tusk`.
 
+## Citing
+Please reach out to the authors if you use `walrus-tusk` in your research.
+We plan to release the adapter in a soon-to-be-submitted manuscript, and we would appreciate your citation
+
 ## Installation
 
 1. Clone this repository.

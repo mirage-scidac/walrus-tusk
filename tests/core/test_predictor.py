@@ -66,7 +66,6 @@ def _write_bundle_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
         "field_to_index_map": {"damage": 0, "density": 1, "g_c": 2},
         "variable_field_names": ["damage"],
         "constant_field_names": ["density", "g_c"],
-        "outputs": {"return_fields": ["damage"]},
     }
     manifest_path = tmp_path / "walrus_tusk_manifest.yaml"
     manifest_path.write_text(yaml.safe_dump(manifest), encoding="utf-8")

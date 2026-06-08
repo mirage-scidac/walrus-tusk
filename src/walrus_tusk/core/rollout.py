@@ -40,7 +40,7 @@ def resolve_return_fields(
     if variable_field_names:
         return tuple(variable_field_names)
     raise ValueError(
-        "Rollout return fields could not be resolved; provide outputs.return_fields "
+        "Rollout return fields could not be resolved; provide return_fields "
         "or a schema/manifest with variable_field_names."
     )
 

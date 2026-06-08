@@ -78,15 +78,10 @@ def test_unified_cli_render_rollout_video_resolves_visualization_field(
     ypred = tmp_path / "ypred_sample.npy"
     yref = tmp_path / "yref_sample.npy"
     manifest = tmp_path / "manifest.yaml"
-    effective_config = tmp_path / "effective.yaml"
     ypred.write_bytes(b"")
     yref.write_bytes(b"")
-    effective_config.write_text(
-        "walrus_tusk:\n  variable_field_names: [temperature, damage]\n",
-        encoding="utf-8",
-    )
     manifest.write_text(
-        f"effective_config_path: {effective_config}\n",
+        "variable_field_names: [temperature, damage]\n",
         encoding="utf-8",
     )
 

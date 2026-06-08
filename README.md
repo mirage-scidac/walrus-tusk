@@ -82,7 +82,9 @@ Run a rollout from a saved checkpoint/manifest:
 walrus-tusk rollout --config path/to/experiment.yaml
 ```
 
-Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps:
+Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps.
+The training manifest is enough to resolve `--visualization-field` when it
+contains `variable_field_names`:
 
 ```bash
 walrus-tusk render-rollout-video \

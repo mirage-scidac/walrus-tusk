@@ -422,7 +422,7 @@ def test_walrus_dump_visualization_uses_effective_config_field_channel(
     assert calls["render_rollout_video"]["output_path"].name.endswith("_sic_comparison.mp4")
 
 
-def test_walrus_dump_visualization_ignores_manifest_field_order(
+def test_walrus_dump_visualization_uses_manifest_field_order(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -466,4 +466,4 @@ def test_walrus_dump_visualization_ignores_manifest_field_order(
     )
 
     assert rendered is True
-    assert calls["render_rollout_video"]["channel_index"] == 3
+    assert calls["render_rollout_video"]["channel_index"] == 2

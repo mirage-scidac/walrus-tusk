@@ -47,6 +47,28 @@ def test_trajectory_frames_selects_sample_channel_and_stride() -> None:
     np.testing.assert_array_equal(frames[1], trajectory[1, 3, :, :, 1])
 
 
+def test_resolve_dump_field_names_prefers_manifest() -> None:
+    manifest = {
+        "variable_field_names": ["huss", "rhus", "sic", "sit"],
+        "effective_config_path": "/missing/effective_config.yaml",
+    }
+
+    assert viz_mod.resolve_dump_field_names(manifest) == ["huss", "rhus", "sic", "sit"]
+
+
+def test_resolve_dump_field_names_falls_back_to_effective_config(tmp_path: Path) -> None:
+    effective_config = tmp_path / "effective.yaml"
+    effective_config.write_text(
+        "walrus_tusk:\n  variable_field_names: [temperature, damage]\n",
+        encoding="utf-8",
+    )
+
+    assert viz_mod.resolve_dump_field_names({"effective_config_path": str(effective_config)}) == [
+        "temperature",
+        "damage",
+    ]
+
+
 def test_render_video_sanitizes_all_nan_predictions(tmp_path: Path, monkeypatch) -> None:
     pred = np.full((1, 2, 4, 4, 1, 1), np.nan, dtype=np.float32)
     ref = np.ones((1, 2, 4, 4, 1, 1), dtype=np.float32)

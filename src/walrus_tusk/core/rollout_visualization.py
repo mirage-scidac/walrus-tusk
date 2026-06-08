@@ -66,15 +66,31 @@ def _effective_config_path_from_manifest(manifest: dict[str, Any]) -> Path:
     return path
 
 
+def _field_names_from_mapping(payload: dict[str, Any], *, source: str) -> list[str] | None:
+    field_names = payload.get("variable_field_names")
+    if field_names is None:
+        return None
+    if not isinstance(field_names, list) or not all(isinstance(name, str) for name in field_names):
+        raise ValueError(f"{source} variable_field_names must define rollout channel order.")
+    return [str(name) for name in field_names]
+
+
 def resolve_dump_field_names(manifest: dict[str, Any]) -> list[str]:
+    manifest_field_names = _field_names_from_mapping(manifest, source="Manifest")
+    if manifest_field_names is not None:
+        return manifest_field_names
+
     effective_config = _load_yaml(_effective_config_path_from_manifest(manifest))
     walrus_tusk_cfg = effective_config.get("walrus_tusk")
     if not isinstance(walrus_tusk_cfg, dict):
         raise ValueError("Effective config must include walrus_tusk metadata.")
-    field_names = walrus_tusk_cfg.get("variable_field_names")
-    if not isinstance(field_names, list) or not all(isinstance(name, str) for name in field_names):
+    field_names = _field_names_from_mapping(
+        walrus_tusk_cfg,
+        source="Effective config walrus_tusk",
+    )
+    if field_names is None:
         raise ValueError("Effective config walrus_tusk.variable_field_names must define rollout channel order.")
-    return [str(name) for name in field_names]
+    return field_names
 
 
 def visualization_channel_index(
@@ -85,7 +101,9 @@ def visualization_channel_index(
     log: Callable[[str], None] | None = None,
 ) -> int:
     if manifest is None:
-        raise ValueError("Rollout visualization requires a manifest with an effective_config_path.")
+        raise ValueError(
+            "Rollout visualization requires a manifest with variable_field_names or an effective_config_path."
+        )
     if default_channel_on_missing_fields and log is not None:
         log("Ignoring deprecated default_channel_on_missing_fields=True; channel order is required.")
 

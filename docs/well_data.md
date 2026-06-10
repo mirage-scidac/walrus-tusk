@@ -170,10 +170,9 @@ root
 ```
 
 The groups `t0_fields`, `t1_fields`, and `t2_fields` distinguish scalar,
-vector, and tensor-valued spatial fields. Walrus commonly flattens vector and
-tensor components into channels, so be deliberate about the names that appear
-in the schema. For example, a vector field may become `velocity_x` and
-`velocity_y` rather than a single `velocity` channel.
+vector, and tensor-valued spatial fields. 
+**Walrus commonly flattens vector and tensor components into channels, so be deliberate about the names that appear in the schema.**
+For example, a vector field may become `velocity_x` and `velocity_y` rather than a single `velocity` channel.
 
 ## Field Categories
 

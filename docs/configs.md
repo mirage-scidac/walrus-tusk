@@ -77,6 +77,7 @@ Important dataset keys:
 
 Schema files define `variable_field_names`, `constant_field_names`, and either a
 full `field_to_index_map` or a Walrus base field map plus `appended_fields`.
+Walrus already knows many fields from its base field map. The base field map can be found in the [full well field index file](../../walrus/walrus/configs/data/field_index_map_override/full_well_field_index.yaml).
 Core schema handling is physics-agnostic: there is no required field named
 `damage`.
 

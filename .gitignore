@@ -74,3 +74,4 @@ data/**/*.zip
 
 # Keep the lightweight demo sample data under version control.
 !notebooks/demo_data/sample_0000000.hdf5
+!notebooks/demo_data/sample_0000000_extended.hdf5

@@ -37,7 +37,7 @@ Top-level keys:
 | `experiment` | render/train | Run naming and output location. |
 | `dataset` | render/train | Converted cache, schema, and channel metadata. |
 | `model` | render/train | Checkpoint and resume options. |
-| `training` | render/train | User-facing training, sampling, and validation schedule options. |
+| `training` | render/train | User-facing training, sampling, validation schedule, and dataset normalization options. |
 | `runtime` | render/train | Distribution, workers, and logging options. |
 | `pipeline` | pipeline | Optional post-train rollout/visualization orchestration. |
 | `inference` | rollout/visualization | Optional standalone rollout inputs such as `max_rollout_steps`, checkpoint paths, and output paths. |
@@ -64,6 +64,13 @@ format (`none`, `gif`, `mp4`, or `both`). When
 `trainer.dump_prediction_to_disk: true` in the effective Walrus config so the
 renderer can read the generated `.npy` prediction/reference dumps, including
 when `base_config: extended_config` is used.
+
+`training.use_normalization: true` forwards to
+`data.module_parameters.use_normalization` in the rendered Walrus config. That
+turns on dataset-level normalization in Walrus, which is distinct from the
+model's internal `RMSGroupNorm` layers. `dataset.use_normalization: true` is
+also accepted as a fallback, but `training.use_normalization` is the preferred
+experiment-level knob.
 
 Important dataset keys:
 

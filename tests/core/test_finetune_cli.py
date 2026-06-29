@@ -224,6 +224,21 @@ def test_render_config_propagates_dt_stride_to_actual_datamodule(tmp_path: Path)
     assert len(datamodule.train_dataset) == rendered.adapter_metadata["train_dataset_length"]
 
 
+def test_render_config_propagates_use_normalization_to_datamodule(tmp_path: Path) -> None:
+    cache_root = _build_cache_fixture()
+    cfg_path = _write_user_config(tmp_path, cache_root)
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["training"]["use_normalization"] = True
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    rendered = render_walrus_config(
+        config_path=cfg_path,
+        write_artifacts=False,
+    )
+
+    assert rendered.walrus_cfg.data.module_parameters.use_normalization is True
+
+
 def test_render_config_respects_explicit_training_max_samples(
     tmp_path: Path,
     capsys,

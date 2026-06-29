@@ -172,6 +172,12 @@ def _build_data_cfg(
         raise ValueError("dataset.dataset_id must be a non-empty string")
 
     batch_size = int(training_cfg.get("batch_size", 1))
+    use_normalization = bool(
+        training_cfg.get(
+            "use_normalization",
+            dataset_cfg.get("use_normalization", False),
+        )
+    )
     resolved_max_samples: int | None = None
     max_samples_source = "walrus_default"
     train_dataset_length: int | None = None
@@ -205,6 +211,7 @@ def _build_data_cfg(
         "min_dt_stride": int(training_cfg.get("min_dt_stride", 1)),
         "max_dt_stride": int(training_cfg.get("max_dt_stride", 1)),
         "max_rollout_steps": int(training_cfg.get("max_rollout_steps", 60)),
+        "use_normalization": use_normalization,
         "prefetch_field_names": False,
         "well_dataset_info": {dataset_id: {"path": str(converted_root)}},
         "dataset_kws": {dataset_id: {"batch_size": batch_size}},

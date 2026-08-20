@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import logging
 import json
 import os
 from pathlib import Path
 import shutil
 import hashlib
 from importlib import import_module
+import sys
 from typing import Any
 
 from omegaconf import DictConfig, OmegaConf, open_dict
@@ -19,6 +21,43 @@ from walrus_tusk.core.schema import (
     load_walrus_field_index_map,
     resolve_channel_metadata_from_schema,
 )
+
+
+def _configure_walrus_logging(*, experiment_folder: str, rank: int = 0) -> Path:
+    """Attach stdout and file handlers to the Walrus logger from the adapter layer."""
+    log_dir = Path(experiment_folder) / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"walrus_rank{rank}.log"
+
+    walrus_logger = logging.getLogger("walrus")
+    walrus_logger.setLevel(logging.INFO)
+    walrus_logger.propagate = False
+
+    for handler in list(walrus_logger.handlers):
+        walrus_logger.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:
+            pass
+
+    formatter = logging.Formatter(
+        fmt="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
+    stream_handler = logging.StreamHandler(sys.stdout)
+    stream_handler.setLevel(logging.INFO)
+    stream_handler.setFormatter(formatter)
+    walrus_logger.addHandler(stream_handler)
+
+    file_handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(formatter)
+    walrus_logger.addHandler(file_handler)
+
+    walrus_logger.info("Walrus logging initialized from walrus-tusk for rank %s", rank)
+    walrus_logger.info("Walrus log file: %s", log_path)
+    return log_path
 
 
 def _resolve_converted_root(experiment_cfg: dict[str, Any]) -> Path:
@@ -650,6 +689,7 @@ def run_walrus_training(
         viz_folder,
         _ignored_old_field_index_map,
     ) = walrus_train_module.configure_experiment(walrus_cfg, rank, is_distributed)
+    _configure_walrus_logging(experiment_folder=experiment_folder, rank=rank)
     wandb_enabled = bool(walrus_cfg.logger.wandb)
     if rank == 0 and wandb_enabled:
         config_for_wandb = OmegaConf.to_container(walrus_cfg, resolve=True)

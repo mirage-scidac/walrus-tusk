@@ -27,7 +27,7 @@ training:
   min_dt_stride: 1
   max_dt_stride: 1
   use_normalization: false
-  max_samples: null
+  max_training_samples: null
   max_epochs: 1
   max_rollout_steps: 60
   grad_acc_steps: 1

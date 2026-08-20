@@ -166,20 +166,49 @@ def _print_max_samples_resolution(
             f"max_samples {resolved_max_samples}; trainer max_epoch will be forced to 1",
             flush=True,
         )
-    elif max_samples_source == "training.max_samples":
+    elif max_samples_source == "training.max_training_samples":
         print(
-            "[training-adapter]   YAML training.max_samples overrides "
+            "[training-adapter]   YAML training.max_training_samples overrides "
             f"auto dataset sizing: {resolved_max_samples}",
             flush=True,
         )
     elif max_samples_source == "auto_train_dataset_length":
         print(
-            "[training-adapter]   YAML training.max_samples omitted; "
+            "[training-adapter]   YAML training.max_training_samples omitted; "
             f"using train_dataset_length as max_samples: {resolved_max_samples}",
             flush=True,
         )
     print(f"[training-adapter]   max_epochs: {max_epochs}", flush=True)
     print(f"[training-adapter]   resolved max_samples: {resolved_max_samples}", flush=True)
+
+
+def _normalize_optional_positive_int(value: Any, field_name: str) -> int | None:
+    if value is None:
+        return None
+    resolved = int(value)
+    if resolved <= 0:
+        raise ValueError(f"{field_name} must be positive when set")
+    return resolved
+
+
+def _resolve_training_max_samples(training_cfg: dict[str, Any]) -> tuple[int | None, str | None]:
+    if training_cfg.get("max_training_samples") is not None:
+        return (
+            _normalize_optional_positive_int(
+                training_cfg.get("max_training_samples"),
+                "training.max_training_samples",
+            ),
+            "training.max_training_samples",
+        )
+    if training_cfg.get("max_samples") is not None:
+        return (
+            _normalize_optional_positive_int(
+                training_cfg.get("max_samples"),
+                "training.max_samples",
+            ),
+            "training.max_samples",
+        )
+    return None, None
 
 
 def _build_data_cfg(
@@ -217,15 +246,26 @@ def _build_data_cfg(
             dataset_cfg.get("use_normalization", False),
         )
     )
+    max_valid_samples = _normalize_optional_positive_int(
+        training_cfg.get("max_valid_samples"),
+        "training.max_valid_samples",
+    )
+    max_test_samples = _normalize_optional_positive_int(
+        training_cfg.get("max_test_samples"),
+        "training.max_test_samples",
+    )
+    configured_training_max_samples, configured_training_max_samples_source = _resolve_training_max_samples(
+        training_cfg
+    )
     resolved_max_samples: int | None = None
     max_samples_source = "walrus_default"
     train_dataset_length: int | None = None
     if max_train_steps is not None:
         resolved_max_samples = batch_size * max_train_steps
         max_samples_source = "cli_max_train_steps"
-    elif training_cfg.get("max_samples") is not None:
-        resolved_max_samples = int(training_cfg["max_samples"])
-        max_samples_source = "training.max_samples"
+    elif configured_training_max_samples is not None:
+        resolved_max_samples = configured_training_max_samples
+        max_samples_source = str(configured_training_max_samples_source)
     else:
         train_dataset_length = _calculate_train_dataset_length(
             converted_root=converted_root,
@@ -235,7 +275,7 @@ def _build_data_cfg(
         )
         if train_dataset_length <= 0:
             raise ValueError(
-                "Cannot infer training.max_samples because the Walrus train dataset "
+                "Cannot infer training.max_training_samples because the Walrus train dataset "
                 f"under {converted_root} is empty"
             )
         resolved_max_samples = train_dataset_length
@@ -255,6 +295,22 @@ def _build_data_cfg(
         "well_dataset_info": {dataset_id: {"path": str(converted_root)}},
         "dataset_kws": {dataset_id: {"batch_size": batch_size}},
     }
+    split_dataset_kws: dict[str, dict[str, dict[str, int]]] = {}
+    if max_valid_samples is not None:
+        for split_name in ("val", "rollout_val"):
+            split_dataset_kws[split_name] = {
+                dataset_id: {"restrict_num_samples": max_valid_samples}
+            }
+    if max_test_samples is not None:
+        for split_name in ("test", "rollout_test"):
+            split_dataset_kws[split_name] = {
+                dataset_id: {"restrict_num_samples": max_test_samples}
+            }
+    if split_dataset_kws:
+        module_parameters["dataset_kws"] = {
+            **split_dataset_kws,
+            "train": {dataset_id: {"batch_size": batch_size}},
+        }
     if resolved_max_samples is not None:
         module_parameters["max_samples"] = resolved_max_samples
 
@@ -289,6 +345,8 @@ def _build_data_cfg(
         "train_dataset_length": train_dataset_length,
         "resolved_max_samples": resolved_max_samples,
         "max_samples_source": max_samples_source,
+        "max_valid_samples": max_valid_samples,
+        "max_test_samples": max_test_samples,
     }
     return data_cfg, adapter_metadata
 

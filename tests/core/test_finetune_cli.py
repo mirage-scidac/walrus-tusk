@@ -191,7 +191,7 @@ def test_render_config_derives_max_samples_from_train_dataset_when_omitted(
     assert rendered.adapter_metadata["resolved_max_samples"] == 3
     assert rendered.adapter_metadata["max_samples_source"] == "auto_train_dataset_length"
     output = capsys.readouterr().out
-    assert "YAML training.max_samples omitted" in output
+    assert "YAML training.max_training_samples omitted" in output
     assert "train_dataset_length: 3 Walrus train windows" in output
     assert "resolved max_samples: 3" in output
 
@@ -246,7 +246,7 @@ def test_render_config_respects_explicit_training_max_samples(
     cache_root = _build_cache_fixture()
     cfg_path = _write_user_config(tmp_path, cache_root)
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-    cfg["training"]["max_samples"] = 2
+    cfg["training"]["max_training_samples"] = 2
     cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
     rendered = render_walrus_config(
@@ -257,9 +257,30 @@ def test_render_config_respects_explicit_training_max_samples(
     assert rendered.walrus_cfg.data.module_parameters.max_samples == 2
     assert rendered.adapter_metadata["train_dataset_length"] is None
     assert rendered.adapter_metadata["resolved_max_samples"] == 2
+    assert rendered.adapter_metadata["max_samples_source"] == "training.max_training_samples"
+    output = capsys.readouterr().out
+    assert "YAML training.max_training_samples overrides auto dataset sizing: 2" in output
+    assert "train_dataset_length: not loaded" in output
+
+
+def test_render_config_accepts_legacy_training_max_samples_alias(
+    tmp_path: Path,
+    capsys,
+) -> None:
+    cache_root = _build_cache_fixture()
+    cfg_path = _write_user_config(tmp_path, cache_root)
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["training"]["max_samples"] = 2
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    rendered = render_walrus_config(
+        config_path=cfg_path,
+        write_artifacts=False,
+    )
+
+    assert rendered.walrus_cfg.data.module_parameters.max_samples == 2
     assert rendered.adapter_metadata["max_samples_source"] == "training.max_samples"
     output = capsys.readouterr().out
-    assert "YAML training.max_samples overrides auto dataset sizing: 2" in output
     assert "train_dataset_length: not loaded" in output
 
 
@@ -281,6 +302,29 @@ def test_render_config_prints_max_train_steps_resolution(
     output = capsys.readouterr().out
     assert "max_train_steps override: 2 steps x batch_size 1 = max_samples 2" in output
     assert "trainer max_epoch will be forced to 1" in output
+
+
+def test_render_config_propagates_valid_and_test_sample_limits(tmp_path: Path) -> None:
+    cache_root = _build_cache_fixture()
+    cfg_path = _write_user_config(tmp_path, cache_root)
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["training"]["max_valid_samples"] = 2
+    cfg["training"]["max_test_samples"] = 1
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    rendered = render_walrus_config(
+        config_path=cfg_path,
+        write_artifacts=False,
+    )
+
+    dataset_kws = rendered.walrus_cfg.data.module_parameters.dataset_kws
+    assert dataset_kws["train"][DATASET_ID]["batch_size"] == 1
+    assert dataset_kws["val"][DATASET_ID]["restrict_num_samples"] == 2
+    assert dataset_kws["rollout_val"][DATASET_ID]["restrict_num_samples"] == 2
+    assert dataset_kws["test"][DATASET_ID]["restrict_num_samples"] == 1
+    assert dataset_kws["rollout_test"][DATASET_ID]["restrict_num_samples"] == 1
+    assert rendered.adapter_metadata["max_valid_samples"] == 2
+    assert rendered.adapter_metadata["max_test_samples"] == 1
 
 
 def test_render_config_writes_effective_config_and_optional_copy(tmp_path: Path) -> None:

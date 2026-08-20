@@ -17,6 +17,7 @@ from .rollout_visualization import (
     visualization_channel_index,
 )
 from .schema import FieldSchema, load_field_schema
+from .split_limited_datamodule import SplitLimitedMixedWellDataModule
 
 __all__ = [
     "CacheLayout",
@@ -26,6 +27,7 @@ __all__ = [
     "PredictionSample",
     "RenderedWalrusConfig",
     "ResolvedExperimentConfig",
+    "SplitLimitedMixedWellDataModule",
     "_frame_to_2d",
     "_latest_prediction_dump",
     "_latest_walrus_prediction_dump",

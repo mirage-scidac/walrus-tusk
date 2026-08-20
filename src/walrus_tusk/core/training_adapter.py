@@ -282,7 +282,7 @@ def _build_data_cfg(
         max_samples_source = "auto_train_dataset_length"
 
     module_parameters: dict[str, Any] = {
-        "_target_": "walrus.data.MixedWellDataModule",
+        "_target_": "walrus_tusk.core.split_limited_datamodule.SplitLimitedMixedWellDataModule",
         "_convert_": "all",
         "batch_size": batch_size,
         "n_steps_input": int(training_cfg.get("n_steps_input", 6)),

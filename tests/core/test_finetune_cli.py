@@ -317,12 +317,10 @@ def test_render_config_propagates_valid_and_test_sample_limits(tmp_path: Path) -
         write_artifacts=False,
     )
 
-    dataset_kws = rendered.walrus_cfg.data.module_parameters.dataset_kws
-    assert dataset_kws["train"][DATASET_ID]["batch_size"] == 1
-    assert dataset_kws["val"][DATASET_ID]["restrict_num_samples"] == 2
-    assert dataset_kws["rollout_val"][DATASET_ID]["restrict_num_samples"] == 2
-    assert dataset_kws["test"][DATASET_ID]["restrict_num_samples"] == 1
-    assert dataset_kws["rollout_test"][DATASET_ID]["restrict_num_samples"] == 1
+    module_parameters = rendered.walrus_cfg.data.module_parameters
+    assert module_parameters.dataset_kws[DATASET_ID]["batch_size"] == 1
+    assert module_parameters.restrict_valid_num_samples == 2
+    assert module_parameters.restrict_test_num_samples == 1
     assert rendered.adapter_metadata["max_valid_samples"] == 2
     assert rendered.adapter_metadata["max_test_samples"] == 1
 

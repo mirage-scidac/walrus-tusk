@@ -295,22 +295,10 @@ def _build_data_cfg(
         "well_dataset_info": {dataset_id: {"path": str(converted_root)}},
         "dataset_kws": {dataset_id: {"batch_size": batch_size}},
     }
-    split_dataset_kws: dict[str, dict[str, dict[str, int]]] = {}
     if max_valid_samples is not None:
-        for split_name in ("val", "rollout_val"):
-            split_dataset_kws[split_name] = {
-                dataset_id: {"restrict_num_samples": max_valid_samples}
-            }
+        module_parameters["restrict_valid_num_samples"] = max_valid_samples
     if max_test_samples is not None:
-        for split_name in ("test", "rollout_test"):
-            split_dataset_kws[split_name] = {
-                dataset_id: {"restrict_num_samples": max_test_samples}
-            }
-    if split_dataset_kws:
-        module_parameters["dataset_kws"] = {
-            **split_dataset_kws,
-            "train": {dataset_id: {"batch_size": batch_size}},
-        }
+        module_parameters["restrict_test_num_samples"] = max_test_samples
     if resolved_max_samples is not None:
         module_parameters["max_samples"] = resolved_max_samples
 

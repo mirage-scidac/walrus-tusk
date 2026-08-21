@@ -6,7 +6,7 @@ It provides:
 
 - config rendering utilities (render an effective Walrus YAML from a compact experiment spec),
 - lightweight CLI entrypoints to run fine-tuning, rollout, and visualization orchestration,
-- a model adapter and `WalrusPredictor` export utilities for downstream inference,
+- checkpoint-first Python rollout and inference helpers for downstream use,
 - reusable helpers for packaging and exporting models.
 
 The package is intentionally domain-agnostic — domain-specific data conversion, schemas, and task losses should live in separate packages that depend on `walrus-tusk`.
@@ -80,11 +80,22 @@ Run the finetune orchestration (specialization packages commonly call into these
 walrus-tusk finetune --config path/to/experiment.yaml
 ```
 
-Run a rollout from a saved checkpoint/manifest:
+Run the bundled laptop-friendly smoke test against the repository's small cache
+under `tests/data`:
+
+```bash
+walrus-tusk finetune --config examples/generic/experiment_config.yaml --dry-run
+```
+
+Run a rollout from an experiment config:
 
 ```bash
 walrus-tusk rollout --config path/to/experiment.yaml
 ```
+
+The CLI rollout command is the config-driven wrapper. It resolves checkpoint,
+manifest, output directory, and visualization settings from `inference.*` in
+the YAML, then calls the checkpoint-first rollout implementation internally.
 
 Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps.
 The training manifest is enough to resolve `--visualization-field` when it
@@ -108,7 +119,12 @@ walrus-tusk export-model --checkpoint-path <path> --manifest-path <manifest.yaml
 ## Python workflow API
 
 The importable package name is `walrus_tusk` with an underscore. The public
-Python workflow functions mirror the CLI, but keep arguments explicit:
+Python API now has two rollout layers:
+
+- `run_rollout_from_checkpoint(...)` is the primary programmatic rollout entrypoint.
+- `run_rollout(...)` is the config-driven wrapper used by the CLI and experiment workflows.
+
+For experiment-style orchestration from Python:
 
 ```python
 from pathlib import Path
@@ -128,6 +144,28 @@ rollout_report = run_rollout(
     visualization_field_override="damage",
 )
 ```
+
+For direct rollout from saved training artifacts, prefer the checkpoint-first
+API:
+
+```python
+from walrus_tusk import run_rollout_from_checkpoint
+
+rollout_report = run_rollout_from_checkpoint(
+    checkpoint_path="outputs/run/checkpoints/last",
+    generate_visualizations=True,
+    visualization_formats={"mp4"},
+    visualization_field="damage",
+)
+```
+
+`checkpoint_path` may point to either the checkpoint directory or
+`full_checkpoint.pt`. In the common case you do not need to pass
+`manifest_path` or `effective_config_path`: walrus-tusk normalizes the
+checkpoint path, finds the first `walrus_tusk_manifest.*` while walking upward,
+and resolves `effective_config.yaml` relative to that manifest. This works best
+when checkpoints, manifests, and configs stay together in the same run
+directory.
 
 Use the CLI for shell scripts, sweeps, and cluster jobs; use the Python API for
 notebooks, application code, and custom orchestration.
@@ -163,6 +201,10 @@ For nonstandard HDF5 files, pass a layout mapping or YAML file to
 `DatasetSelector.from_hdf5(...)`. The selector reads available fields from the
 file; `WalrusPredictor` uses the effective config to choose and order the fields
 the model expects.
+
+If you want Walrus validation-style rollout from a saved training run, use
+`run_rollout_from_checkpoint(...)`. If you want sample-level inference on your
+own HDF5 data, use `DatasetSelector` plus `WalrusPredictor`.
 
 ## Pretrained checkpoints
 

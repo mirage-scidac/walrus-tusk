@@ -18,6 +18,7 @@ def test_public_api_exports_user_facing_symbols() -> None:
         "render_walrus_config",
         "run_finetune",
         "run_rollout",
+        "run_rollout_from_checkpoint",
     ):
         assert hasattr(walrus_tusk, name)
 

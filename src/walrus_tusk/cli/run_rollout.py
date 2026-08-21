@@ -1,19 +1,14 @@
 from __future__ import annotations
 
 import argparse
-import json
-import os
 from pathlib import Path
 from typing import Any
 
-from omegaconf import DictConfig, OmegaConf, open_dict
-import torch
-
-from walrus_tusk.api import render_rollout_visuals
-from walrus_tusk.core.artifacts import find_manifest, resolve_manifest_artifact_path
-from walrus_tusk.core.rollout_visualization import rollout_visualization_formats
-
-import walrus.train as walrus_train_module
+from walrus_tusk.core.config import _load_yaml
+from walrus_tusk.core.rollout_runner import (
+    rollout_visualization_config,
+    run_rollout_from_checkpoint,
+)
 
 
 def _log(message: str) -> None:
@@ -46,29 +41,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _load_yaml(path: Path) -> dict[str, Any]:
-    try:
-        import yaml  # type: ignore
-    except ModuleNotFoundError as exc:
-        raise RuntimeError("PyYAML is required for rollout configs.") from exc
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected mapping at root of config {path}")
-    return data
-
-
-def _load_manifest(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        raise FileNotFoundError(f"walrus-tusk manifest not found: {path}")
-    if path.suffix.lower() == ".json":
-        data = json.loads(path.read_text(encoding="utf-8"))
-    else:
-        data = _load_yaml(path)
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected mapping in manifest: {path}")
-    return data
-
-
 def _inference_config(config_path: Path) -> dict[str, Any]:
     cfg = _load_yaml(config_path)
     inference_cfg = cfg.get("inference", {})
@@ -84,7 +56,7 @@ def _resolve_inputs(
     manifest_path_override: str | None,
     output_dir_override: str | None,
     max_rollout_steps_override: int | None,
-) -> tuple[Path, Path, Path | None, int | None]:
+) -> tuple[Path, Path | None, Path | None, int | None]:
     inference_cfg = _inference_config(config_path)
     checkpoint_raw = checkpoint_path_override or inference_cfg.get("checkpoint_path")
     if not isinstance(checkpoint_raw, str) or not checkpoint_raw:
@@ -93,9 +65,7 @@ def _resolve_inputs(
     if not checkpoint_path.exists():
         raise FileNotFoundError(f"Rollout checkpoint path does not exist: {checkpoint_path}")
     manifest_raw = manifest_path_override or inference_cfg.get("manifest_path") or inference_cfg.get("training_manifest_path")
-    manifest_path = Path(manifest_raw).expanduser().resolve() if isinstance(manifest_raw, str) and manifest_raw else find_manifest(checkpoint_path)
-    if manifest_path is None:
-        raise ValueError("Rollout requires a walrus_tusk_manifest.yaml sidecar or --manifest-path")
+    manifest_path = Path(manifest_raw).expanduser().resolve() if isinstance(manifest_raw, str) and manifest_raw else None
     output_dir_raw = output_dir_override or inference_cfg.get("output_dir")
     output_dir = Path(output_dir_raw).expanduser().resolve() if isinstance(output_dir_raw, str) and output_dir_raw else None
     max_rollout_steps = max_rollout_steps_override or inference_cfg.get("max_rollout_steps")
@@ -126,34 +96,12 @@ def _visualization_config(
     field_override: str | None,
     generate_visualizations: bool,
 ) -> tuple[set[str], str]:
-    field = field_override or inference_cfg.get("visualization_field") or "damage"
-    if not generate_visualizations:
-        return set(), str(field)
-    raw_format = format_override or inference_cfg.get("rollout_visualization_format")
-    if raw_format is None:
-        raw_format = "mp4"
-    formats = rollout_visualization_formats({"rollout_visualization_format": raw_format})
-    return formats, str(field)
-
-
-def _checkpoint_dir_from_path(checkpoint_path: Path) -> Path:
-    return checkpoint_path if checkpoint_path.is_dir() else checkpoint_path.parent
-
-
-def _validate_checkpoint_dir(checkpoint_dir: Path) -> None:
-    metadata_path = checkpoint_dir / "metadata.pt"
-    if not metadata_path.exists():
-        raise FileNotFoundError(
-            "Rollout checkpoint directory is missing metadata.pt; "
-            f"refusing to validate from an incomplete checkpoint: {checkpoint_dir}"
-        )
-    full_checkpoint_path = checkpoint_dir / "full_checkpoint.pt"
-    dcp_metadata_path = checkpoint_dir / ".metadata"
-    if not full_checkpoint_path.exists() and not dcp_metadata_path.exists():
-        raise FileNotFoundError(
-            "Rollout checkpoint directory has no full_checkpoint.pt or DCP .metadata; "
-            f"refusing to validate from an incomplete checkpoint: {checkpoint_dir}"
-        )
+    return rollout_visualization_config(
+        generate_visualizations=generate_visualizations,
+        format_override=format_override,
+        inference_cfg=inference_cfg,
+        field_override=field_override,
+    )
 
 
 def run_rollout(
@@ -187,137 +135,16 @@ def run_rollout(
         output_dir_override=output_dir_override,
         max_rollout_steps_override=max_rollout_steps_override,
     )
-    manifest = _load_manifest(manifest_path)
-    manifest["manifest_path"] = str(manifest_path)
-    effective_config_path = resolve_manifest_artifact_path(
-        manifest,
+    return run_rollout_from_checkpoint(
+        checkpoint_path=checkpoint_path,
         manifest_path=manifest_path,
-        path_keys=("effective_config", "effective_walrus_config", "walrus_config"),
-        legacy_keys=("effective_config_path", "effective_walrus_config_path", "walrus_config_path"),
-        default_filenames=("effective_config.yaml",),
+        output_dir=output_dir,
+        max_rollout_steps=max_rollout_steps,
+        generate_visualizations=generate_visualizations,
+        visualization_formats=visualization_formats,
+        visualization_field=visualization_field,
+        log=_log,
     )
-    walrus_cfg = OmegaConf.load(effective_config_path)
-    if not isinstance(walrus_cfg, DictConfig):
-        raise ValueError(f"Expected Walrus DictConfig at {effective_config_path}")
-    if output_dir is None:
-        try:
-            experiment_dir = resolve_manifest_artifact_path(
-                manifest,
-                manifest_path=manifest_path,
-                path_keys=("experiment_dir",),
-                legacy_keys=("experiment_dir",),
-                default_filenames=(),
-                must_exist=False,
-            )
-        except ValueError:
-            experiment_dir = manifest_path.parent
-        output_dir = experiment_dir / "rollout"
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    with open_dict(walrus_cfg):
-        walrus_cfg.validation_mode = True   # limits walrus to validation mode, calls validate() instead of train()
-        walrus_cfg.finetune = True          # forces checkpoint loading
-        walrus_cfg.folder_override = str(output_dir)
-        checkpoint_dir = _checkpoint_dir_from_path(checkpoint_path)
-        _validate_checkpoint_dir(checkpoint_dir)
-        walrus_cfg.checkpoint_override = str(checkpoint_dir)
-        walrus_cfg.checkpoint.load_checkpoint_path = str(checkpoint_dir)    # forces checkpoint loading
-        walrus_cfg.checkpoint.coalesced_checkpoint_path = None
-        walrus_cfg.checkpoint.prioritize_resume = False                     # avoid resuming training
-        if generate_visualizations:
-            walrus_cfg.trainer.dump_prediction_to_disk = True
-
-        # Update save_dir to the output directory's checkpoints subdirectory
-        # to avoid conflicts with the training checkpoint path
-        rollout_checkpoint_dir = output_dir / "checkpoints"
-        walrus_cfg.checkpoint.save_dir = str(rollout_checkpoint_dir)
-        if max_rollout_steps is not None:
-            walrus_cfg.trainer.max_rollout_steps = max_rollout_steps
-            walrus_cfg.data.module_parameters.max_rollout_steps = max_rollout_steps
-
-    torch.set_float32_matmul_precision("high")
-    world_size = int(os.environ.get("WORLD_SIZE", 1))
-    rank = int(os.environ.get("RANK", 0))
-    local_rank = int(os.environ.get("LOCAL_RANK", 0))
-    is_distributed = walrus_cfg.distribution.distribution_type.upper() != "LOCAL" and world_size > 1
-    device_mesh = walrus_train_module.configure_distribution(walrus_cfg)
-    (
-        walrus_cfg,
-        experiment_name,
-        experiment_folder,
-        _checkpoint_folder,
-        _artifact_folder,
-        viz_folder,
-        old_field_index_map,
-    ) = walrus_train_module.configure_experiment(walrus_cfg, rank, is_distributed)
-
-    # After configure_experiment, update checkpoint save_dir to avoid file conflicts
-    # configure_experiment may have modified the checkpoint config, so we override it here
-    with open_dict(walrus_cfg):
-        rollout_checkpoint_dir = output_dir / "checkpoints"
-        walrus_cfg.checkpoint.save_dir = str(rollout_checkpoint_dir)
-        expected_checkpoint_dir = _checkpoint_dir_from_path(checkpoint_path)
-        if str(walrus_cfg.checkpoint.load_checkpoint_path) != str(expected_checkpoint_dir):
-            raise RuntimeError(
-                "Rollout checkpoint load path changed during experiment setup; "
-                f"expected {expected_checkpoint_dir}, got {walrus_cfg.checkpoint.load_checkpoint_path}"
-            )
-        walrus_cfg.checkpoint.prioritize_resume = False
-
-    logger_cfg = walrus_cfg.get("logger", {})
-    wandb_enabled = bool(logger_cfg.get("wandb", False))
-    if rank == 0 and wandb_enabled:
-        config_for_wandb = OmegaConf.to_container(walrus_cfg, resolve=True)
-        config_for_wandb["world_size"] = world_size
-        config_for_wandb["global_batch_size"] = (
-            int(walrus_cfg.data.module_parameters.batch_size) * world_size
-        ) * int(walrus_cfg.trainer.grad_acc_steps)
-    try:
-        if rank == 0 and wandb_enabled:
-            walrus_train_module.wandb.init(
-                project=str(logger_cfg.get("wandb_project_name", "walrus")),
-                group=f"{walrus_cfg.data.wandb_data_name}",
-                config=config_for_wandb,
-                name=experiment_name,
-            )
-        walrus_train_module.train(
-            walrus_cfg,
-            experiment_name,
-            experiment_folder,
-            viz_folder,
-            old_field_index_map,
-            world_size,
-            rank,
-            local_rank,
-            device_mesh=device_mesh,
-        )
-    finally:
-        if rank == 0 and wandb_enabled:
-            walrus_train_module.wandb.finish()
-
-    rendered_visualizations: list[Path] = []
-    if rank == 0 and generate_visualizations:
-        try:
-            rendered_visualizations = render_rollout_visuals(
-                output_dir=output_dir,
-                manifest=manifest,
-                visualization_formats=visualization_formats,
-                visualization_field=visualization_field,
-                log=_log,
-            )
-        except (FileNotFoundError, OSError, RuntimeError, ValueError, IndexError) as exc:
-            _log(f"Warning: visualization failed: {exc}")
-
-    result = {
-        "checkpoint_path": str(checkpoint_path),
-        "manifest_path": str(manifest_path),
-        "effective_config_path": str(effective_config_path),
-        "output_dir": str(output_dir),
-        "max_rollout_steps": max_rollout_steps,
-    }
-    if rendered_visualizations:
-        result["visualization_paths"] = [str(path) for path in rendered_visualizations]
-    return result
 
 
 def main() -> None:

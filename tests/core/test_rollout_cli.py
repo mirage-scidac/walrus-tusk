@@ -7,8 +7,8 @@ import pytest
 import torch
 import yaml
 
-from walrus_tusk.cli import run_rollout as rollout_mod
 from walrus_tusk.cli.run_rollout import run_rollout
+from walrus_tusk.core import rollout_runner as runner_mod
 
 
 def _write_effective_config(path: Path, *, wandb: bool = False) -> None:
@@ -75,9 +75,9 @@ def test_run_rollout_uses_manifest_and_walrus_validation(tmp_path: Path, monkeyp
     )
     calls: dict[str, object] = {}
 
-    monkeypatch.setattr(rollout_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(runner_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
     monkeypatch.setattr(
-        rollout_mod.walrus_train_module,
+        runner_mod.walrus_train_module,
         "configure_experiment",
         lambda cfg, rank, is_distributed: (
             cfg,
@@ -93,7 +93,7 @@ def test_run_rollout_uses_manifest_and_walrus_validation(tmp_path: Path, monkeyp
     def fake_train(*args, **kwargs):
         calls["args"] = args
 
-    monkeypatch.setattr(rollout_mod.walrus_train_module, "train", fake_train)
+    monkeypatch.setattr(runner_mod.walrus_train_module, "train", fake_train)
 
     result = run_rollout(config_path=rollout_cfg)
 
@@ -131,9 +131,9 @@ def test_run_rollout_recovers_effective_config_from_moved_sidecar_manifest(
     )
     calls: dict[str, object] = {}
 
-    monkeypatch.setattr(rollout_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(runner_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
     monkeypatch.setattr(
-        rollout_mod.walrus_train_module,
+        runner_mod.walrus_train_module,
         "configure_experiment",
         lambda cfg, rank, is_distributed: (
             cfg,
@@ -149,7 +149,7 @@ def test_run_rollout_recovers_effective_config_from_moved_sidecar_manifest(
     def fake_train(*args, **kwargs):
         calls["args"] = args
 
-    monkeypatch.setattr(rollout_mod.walrus_train_module, "train", fake_train)
+    monkeypatch.setattr(runner_mod.walrus_train_module, "train", fake_train)
 
     result = run_rollout(config_path=rollout_cfg)
 
@@ -197,9 +197,9 @@ def test_run_rollout_can_render_visualizations_from_new_rollout(
     )
     calls: dict[str, object] = {}
 
-    monkeypatch.setattr(rollout_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(runner_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
     monkeypatch.setattr(
-        rollout_mod.walrus_train_module,
+        runner_mod.walrus_train_module,
         "configure_experiment",
         lambda cfg, rank, is_distributed: (
             cfg,
@@ -222,9 +222,9 @@ def test_run_rollout_can_render_visualizations_from_new_rollout(
         calls["render_rollout_visuals"] = kwargs
         return [rendered_path]
 
-    monkeypatch.setattr(rollout_mod.walrus_train_module, "train", fake_train)
+    monkeypatch.setattr(runner_mod.walrus_train_module, "train", fake_train)
     monkeypatch.setattr(
-        rollout_mod,
+        runner_mod,
         "render_rollout_visuals",
         fake_render_rollout_visuals,
     )
@@ -287,6 +287,52 @@ def test_run_rollout_rejects_incomplete_checkpoint(tmp_path: Path) -> None:
         run_rollout(config_path=rollout_cfg)
 
 
+def test_run_rollout_accepts_full_checkpoint_payload_path(tmp_path: Path, monkeypatch) -> None:
+    checkpoint_dir = tmp_path / "checkpoints" / "last"
+    checkpoint_dir.mkdir(parents=True)
+    full_checkpoint_path = checkpoint_dir / "full_checkpoint.pt"
+    torch.save({"epoch": 1}, checkpoint_dir / "metadata.pt")
+    torch.save({"app": {"model": {}}}, full_checkpoint_path)
+    effective_config = tmp_path / "effective_config.yaml"
+    _write_effective_config(effective_config)
+    manifest_path = checkpoint_dir / "walrus_tusk_manifest.yaml"
+    manifest_path.write_text(
+        yaml.safe_dump({"effective_config_path": str(effective_config)}),
+        encoding="utf-8",
+    )
+    rollout_cfg = tmp_path / "rollout.yaml"
+    rollout_cfg.write_text(
+        yaml.safe_dump({"inference": {"checkpoint_path": str(full_checkpoint_path)}}),
+        encoding="utf-8",
+    )
+    calls: dict[str, object] = {}
+
+    monkeypatch.setattr(runner_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(
+        runner_mod.walrus_train_module,
+        "configure_experiment",
+        lambda cfg, rank, is_distributed: (
+            cfg,
+            "unit",
+            str(tmp_path / "rollout"),
+            str(tmp_path / "rollout" / "checkpoints"),
+            str(tmp_path / "rollout" / "artifacts"),
+            str(tmp_path / "rollout" / "viz"),
+            {},
+        ),
+    )
+    monkeypatch.setattr(
+        runner_mod.walrus_train_module,
+        "train",
+        lambda *args, **kwargs: calls.setdefault("train_args", args),
+    )
+
+    result = run_rollout(config_path=rollout_cfg)
+
+    assert result["checkpoint_path"] == str(checkpoint_dir.resolve())
+    assert calls["train_args"][0].checkpoint.load_checkpoint_path == str(checkpoint_dir.resolve())
+
+
 def test_run_rollout_initializes_wandb_when_enabled(tmp_path: Path, monkeypatch) -> None:
     checkpoint_dir = tmp_path / "checkpoints" / "last"
     checkpoint_dir.mkdir(parents=True)
@@ -318,9 +364,9 @@ def test_run_rollout_initializes_wandb_when_enabled(tmp_path: Path, monkeypatch)
     )
     calls: list[str] = []
 
-    monkeypatch.setattr(rollout_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(runner_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
     monkeypatch.setattr(
-        rollout_mod.walrus_train_module,
+        runner_mod.walrus_train_module,
         "configure_experiment",
         lambda cfg, rank, is_distributed: (
             cfg,
@@ -333,17 +379,17 @@ def test_run_rollout_initializes_wandb_when_enabled(tmp_path: Path, monkeypatch)
         ),
     )
     monkeypatch.setattr(
-        rollout_mod.walrus_train_module.wandb,
+        runner_mod.walrus_train_module.wandb,
         "init",
         lambda **kwargs: calls.append(f"init:{kwargs['project']}:{kwargs['group']}"),
     )
     monkeypatch.setattr(
-        rollout_mod.walrus_train_module.wandb,
+        runner_mod.walrus_train_module.wandb,
         "finish",
         lambda: calls.append("finish"),
     )
     monkeypatch.setattr(
-        rollout_mod.walrus_train_module,
+        runner_mod.walrus_train_module,
         "train",
         lambda *args, **kwargs: calls.append("train"),
     )

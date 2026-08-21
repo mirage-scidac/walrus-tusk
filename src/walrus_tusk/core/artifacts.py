@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -9,6 +10,22 @@ MANIFEST_FILENAMES = (
     "walrus_tusk_manifest.yml",
     "walrus_tusk_manifest.json",
 )
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise FileNotFoundError(f"walrus-tusk manifest not found: {path}")
+    if path.suffix.lower() == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        try:
+            import yaml  # type: ignore
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("PyYAML is required for walrus-tusk manifests.") from exc
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected mapping in manifest: {path}")
+    return data
 
 
 def find_manifest(start_path: Path) -> Path | None:

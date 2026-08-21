@@ -17,7 +17,7 @@ from walrus_tusk.core.training_adapter import (
     run_walrus_dry_run,
     run_walrus_training,
 )
-from walrus_tusk.cli.run_rollout import run_rollout
+from walrus_tusk.core.rollout_runner import run_rollout_from_checkpoint
 
 
 def _log(message: str) -> None:
@@ -143,10 +143,9 @@ def run_finetune(
     visualization_source_result: dict[str, Any] = {}
     if run_post_train_rollout:
         _log("starting post-train rollout/validation phase")
-        rollout_result = run_rollout(
-            config_path=config_path,
-            checkpoint_path_override=finetune_result.get("checkpoint_path"),
-            manifest_path_override=finetune_result.get("manifest_path"),
+        rollout_result = run_rollout_from_checkpoint(
+            checkpoint_path=str(finetune_result.get("checkpoint_path")),
+            manifest_path=finetune_result.get("manifest_path"),
         )
         visualization_source_result = rollout_result
         _log("post-train rollout complete")

@@ -19,6 +19,7 @@ from walrus_tusk.core.artifacts import (
     find_manifest,
     resolve_manifest_artifact_path,
 )
+from walrus_tusk.core.checkpoints import normalize_checkpoint_path, validate_checkpoint_dir
 from walrus_tusk.core.rollout import RolloutResult, resolve_return_fields
 
 
@@ -40,28 +41,6 @@ def _write_yaml(path: Path, payload: Any) -> None:
         raise RuntimeError("PyYAML is required for walrus-tusk model bundles.") from exc
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
-
-
-def _checkpoint_dir(path: Path) -> Path:
-    resolved = path.expanduser().resolve()
-    if resolved.is_dir():
-        return resolved
-    if resolved.name == "full_checkpoint.pt":
-        return resolved.parent
-    raise ValueError(
-        "checkpoint_path must be a Walrus checkpoint directory or full_checkpoint.pt"
-    )
-
-
-def _validate_checkpoint_dir(path: Path) -> None:
-    metadata = path / "metadata.pt"
-    if not metadata.exists():
-        raise FileNotFoundError(f"Checkpoint directory is missing metadata.pt: {path}")
-    if not (path / "full_checkpoint.pt").exists() and not (path / ".metadata").exists():
-        raise FileNotFoundError(
-            "Checkpoint directory must contain full_checkpoint.pt or DCP .metadata: "
-            f"{path}"
-        )
 
 
 def _field_indices_from_config(cfg: DictConfig) -> torch.Tensor:
@@ -170,8 +149,8 @@ def export_model_bundle(
 ) -> ModelBundle:
     """Create a portable walrus-tusk model bundle for solver integration."""
 
-    source_checkpoint = _checkpoint_dir(Path(checkpoint_path))
-    _validate_checkpoint_dir(source_checkpoint)
+    source_checkpoint = normalize_checkpoint_path(checkpoint_path)
+    validate_checkpoint_dir(source_checkpoint)
     source_manifest = Path(manifest_path).expanduser().resolve()
     if not source_manifest.exists():
         raise FileNotFoundError(f"Manifest path does not exist: {source_manifest}")
@@ -322,8 +301,8 @@ class WalrusPredictor:
         predictor from the effective config.
         """
 
-        ckpt_dir = _checkpoint_dir(Path(checkpoint_path))
-        _validate_checkpoint_dir(ckpt_dir)
+        ckpt_dir = normalize_checkpoint_path(checkpoint_path)
+        validate_checkpoint_dir(ckpt_dir)
         cfg_path = Path(config_path).expanduser().resolve()
         cfg = OmegaConf.load(cfg_path)
         if not isinstance(cfg, DictConfig):
@@ -356,8 +335,8 @@ class WalrusPredictor:
         effective_config_path: str | Path | None = None,
         device: str | torch.device | None = "auto",
     ) -> "WalrusPredictor":
-        ckpt_dir = _checkpoint_dir(Path(checkpoint_path))
-        _validate_checkpoint_dir(ckpt_dir)
+        ckpt_dir = normalize_checkpoint_path(checkpoint_path)
+        validate_checkpoint_dir(ckpt_dir)
         manifest_file = (
             Path(manifest_path).expanduser().resolve()
             if manifest_path is not None

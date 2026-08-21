@@ -17,7 +17,7 @@ from walrus_tusk.core.rendering import render_walrus_config
 
 DATASET_ID = "thermal_demo_v1"
 WALRUS_FIELD_MAP = Path("walrus/walrus/configs/data/field_index_map_override/full_well_field_index.yaml")
-TEST_DATA_ROOT = Path(__file__).resolve().parents[2] / "src" / "tests" / "data"
+TEST_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 
 
 def _write_hdf5_sample(path: Path, n_steps: int = 6) -> None:
@@ -424,14 +424,14 @@ def test_run_finetune_runs_post_train_rollout_visualizations_when_requested(
         return True
 
     monkeypatch.setattr(finetune_mod, "run_walrus_training", fake_training)
-    monkeypatch.setattr(finetune_mod, "run_rollout", fake_rollout)
+    monkeypatch.setattr(finetune_mod, "run_rollout_from_checkpoint", fake_rollout)
     monkeypatch.setattr(finetune_mod, "_render_walrus_dump_visualizations", fake_render)
 
     result = run_finetune(config_path=cfg_path, max_train_steps=1)
 
     assert "rollout" in calls
-    assert calls["rollout"]["checkpoint_path_override"] == "mock_checkpoint"
-    assert calls["rollout"]["manifest_path_override"] == "mock_manifest"
+    assert calls["rollout"]["checkpoint_path"] == "mock_checkpoint"
+    assert calls["rollout"]["manifest_path"] == "mock_manifest"
     assert calls["render"]["visualization_formats"] == {"mp4"}
     assert calls["render"]["visualization_field"] == "thermal_marker"
     assert result["output_dir"] == str(tmp_path / "rollout")

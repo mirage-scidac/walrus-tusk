@@ -108,7 +108,12 @@ Rendered artifacts are written under `experiment.output_dir / experiment.name`:
 
 
 ## Rollout
-Rollout uses a training manifest and checkpoint:
+The shared rollout implementation is checkpoint-first: give walrus-tusk a saved
+checkpoint path, and it discovers the colocated manifest and effective config
+from there. The current CLI remains config-driven so experiment YAML can supply
+or override rollout settings.
+
+Rollout from an experiment/config wrapper:
 
 ```bash
 walrus-tusk rollout \
@@ -120,13 +125,11 @@ walrus-tusk rollout \
 The standalone rollout config can be minimal. It does not need to duplicate the
 fine-tuning experiment YAML because the manifest resolves the rendered Walrus
 `effective_config.yaml` used for training. `run_rollout` requires a checkpoint
-path and a training manifest, supplied either in `inference`, by CLI flags, or
-as a `walrus_tusk_manifest.yaml` sidecar:
+path, supplied either in `inference` or by CLI flag:
 
 ```yaml
 inference:
   checkpoint_path: outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last
-  manifest_path: outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
 ```
 
 `manifest_path` may be omitted when `walrus_tusk_manifest.yaml`,
@@ -141,13 +144,29 @@ settings are:
 ```yaml
 inference:
   checkpoint_path: outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last
-  manifest_path: outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
   output_dir: outputs/walrus_tusk/thermal_demo_finetune/rollout
   max_rollout_steps: 256
   generate_rollout_visuals: true
   rollout_visualization_format: mp4
   visualization_field: damage
 ```
+
+For programmatic use, prefer the checkpoint-first Python API:
+
+```python
+from walrus_tusk import run_rollout_from_checkpoint
+
+report = run_rollout_from_checkpoint(
+    checkpoint_path="outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last",
+    generate_visualizations=True,
+    visualization_formats={"mp4"},
+    visualization_field="damage",
+)
+```
+
+`checkpoint_path` may point to either a checkpoint directory such as
+`checkpoints/last` or directly to `full_checkpoint.pt`; walrus-tusk normalizes
+both forms internally before resolving the manifest and effective config.
 
 If `output_dir` is omitted, rollout artifacts are written to the manifest-local
 experiment directory under `rollout/`. If `max_rollout_steps` is omitted, the

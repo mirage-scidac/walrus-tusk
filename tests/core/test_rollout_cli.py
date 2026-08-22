@@ -382,6 +382,21 @@ def test_rollout_materializes_plain_hdf5_directory_for_all_splits(
     )
 
 
+def test_link_or_copy_file_is_noop_when_destination_already_points_to_source(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "sample.h5"
+    source.write_text("placeholder", encoding="utf-8")
+    destination = tmp_path / "nested" / "sample.h5"
+    destination.parent.mkdir(parents=True)
+    destination.symlink_to(source)
+
+    runner_mod._link_or_copy_file(source, destination)
+
+    assert destination.is_symlink()
+    assert destination.resolve() == source.resolve()
+
+
 def test_rollout_requires_manifest_for_checkpoint(tmp_path: Path) -> None:
     checkpoint_dir = _write_checkpoint_dir(tmp_path)
     dataset_path = tmp_path / "sample.h5"

@@ -214,10 +214,20 @@ def _is_well_dataset_root(path: Path) -> bool:
 def _link_or_copy_file(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() or destination.is_symlink():
+        try:
+            if destination.resolve() == source.resolve():
+                return
+        except FileNotFoundError:
+            pass
         destination.unlink()
     try:
         destination.symlink_to(source)
     except OSError:
+        try:
+            if destination.exists() and destination.resolve() == source.resolve():
+                return
+        except FileNotFoundError:
+            pass
         shutil.copy2(source, destination)
 
 

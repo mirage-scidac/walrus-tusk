@@ -95,6 +95,17 @@ walrus-tusk rollout \
   --dataset-path data/evaluation/run_001.h5
 ```
 
+Example call:
+```bash
+walrus-tusk rollout \
+  --checkpoint-path ./experiments/checkpoints/best/ \
+  --dataset-path ./data/file.hdf5 \
+  --generate-rollout-visuals \
+  --rollout-visualization-format both \
+  --visualization-field latent_000
+```
+
+
 Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps.
 The training manifest is enough to resolve `--visualization-field` when it
 contains `variable_field_names`:

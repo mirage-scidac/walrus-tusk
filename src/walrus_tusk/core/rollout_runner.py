@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+import shutil
 from typing import Any, Callable, Iterable
 from datetime import datetime
 
@@ -205,6 +206,61 @@ def _apply_rollout_data_overrides(
     return resolved_dataset_id
 
 
+def _is_well_dataset_root(path: Path) -> bool:
+    data_dir = path / "data"
+    return data_dir.is_dir() and any((data_dir / split).is_dir() for split in ("train", "valid", "test"))
+
+
+def _link_or_copy_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        destination.unlink()
+    try:
+        destination.symlink_to(source)
+    except OSError:
+        shutil.copy2(source, destination)
+
+
+def _materialize_rollout_dataset_root(
+    *,
+    dataset_path: str | Path,
+    output_dir: Path,
+    dataset_id: str | None,
+) -> Path:
+    source = Path(dataset_path).expanduser().resolve()
+    if source.is_file():
+        synthetic_root = output_dir / "_dataset_override" / _rollout_dataset_label(
+            dataset_id=dataset_id,
+            dataset_path=source,
+        )
+        file_name = source.name
+        for split in ("train", "valid", "test"):
+            _link_or_copy_file(source, synthetic_root / "data" / split / file_name)
+        return synthetic_root.resolve()
+
+    if source.is_dir():
+        if _is_well_dataset_root(source):
+            return source
+
+        hdf5_files = sorted(
+            child for child in source.iterdir() if child.is_file() and child.suffix.lower() in {".h5", ".hdf5"}
+        )
+        if hdf5_files:
+            synthetic_root = output_dir / "_dataset_override" / _rollout_dataset_label(
+                dataset_id=dataset_id,
+                dataset_path=source,
+            )
+            for split in ("train", "valid", "test"):
+                for file_path in hdf5_files:
+                    _link_or_copy_file(file_path, synthetic_root / "data" / split / file_path.name)
+            return synthetic_root.resolve()
+
+    raise ValueError(
+        "Rollout dataset_path must be either a Well dataset root, a directory of HDF5 files, "
+        f"or a single HDF5 file. Received: {source}"
+    )
+
+
 def rollout(
     *,
     checkpoint_path: str | Path,
@@ -249,6 +305,19 @@ def rollout(
         )
 
     resolved_output_dir.mkdir(parents=True, exist_ok=True)
+    materialized_dataset_path = dataset_path
+    if dataset_path is not None:
+        materialized_dataset_path = _materialize_rollout_dataset_root(
+            dataset_path=dataset_path,
+            output_dir=resolved_output_dir,
+            dataset_id=resolved_dataset_id,
+        )
+        _apply_rollout_data_overrides(
+            walrus_cfg=walrus_cfg,
+            dataset_path=materialized_dataset_path,
+            dataset_id=resolved_dataset_id,
+            well_base_path=well_base_path,
+        )
     with open_dict(walrus_cfg):
         walrus_cfg.validation_mode = True
         walrus_cfg.finetune = False
@@ -347,6 +416,7 @@ def rollout(
     }
     if dataset_path is not None:
         result["dataset_path"] = str(Path(dataset_path).expanduser().resolve())
+        result["resolved_dataset_root"] = str(Path(materialized_dataset_path).expanduser().resolve())
     if resolved_dataset_id is not None:
         result["dataset_id"] = resolved_dataset_id
     if well_base_path is not None:

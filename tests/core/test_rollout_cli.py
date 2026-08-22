@@ -273,6 +273,113 @@ def test_rollout_applies_dataset_path_overrides(tmp_path: Path, monkeypatch) -> 
     assert result["dataset_id"] == "custom_dataset"
     assert result["dataset_path"] == str(dataset_path.resolve())
     assert result["well_base_path"] == str(well_base_path.resolve())
+    assert Path(result["resolved_dataset_root"]).is_dir()
+    assert walrus_cfg.data.module_parameters.well_dataset_info["custom_dataset"]["path"] == result["resolved_dataset_root"]
+
+
+def test_rollout_materializes_single_hdf5_for_all_splits(tmp_path: Path, monkeypatch) -> None:
+    checkpoint_dir = _write_checkpoint_dir(tmp_path)
+    effective_config = tmp_path / "effective_config.yaml"
+    _write_effective_config(effective_config)
+    manifest_path = tmp_path / "walrus_tusk_manifest.yaml"
+    _write_manifest(manifest_path, effective_config, experiment_dir=tmp_path)
+    dataset_path = tmp_path / "custom_dataset.h5"
+    dataset_path.write_text("placeholder", encoding="utf-8")
+    calls: dict[str, object] = {}
+
+    monkeypatch.setattr(runner_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(
+        runner_mod.walrus_train_module,
+        "configure_experiment",
+        lambda cfg, rank, is_distributed: (
+            cfg,
+            "unit",
+            str(tmp_path / "rollout"),
+            str(tmp_path / "rollout" / "checkpoints"),
+            str(tmp_path / "rollout" / "artifacts"),
+            str(tmp_path / "rollout" / "viz"),
+            {},
+        ),
+    )
+    monkeypatch.setattr(
+        runner_mod.walrus_train_module,
+        "train",
+        lambda *args, **kwargs: calls.setdefault("train_args", args),
+    )
+
+    result = rollout(
+        checkpoint_path=checkpoint_dir,
+        manifest_path=manifest_path,
+        dataset_path=dataset_path,
+        dataset_id="custom_dataset",
+        output_dir=tmp_path / "rollout",
+    )
+
+    resolved_root = Path(result["resolved_dataset_root"])
+    walrus_cfg = calls["train_args"][0]
+    assert resolved_root.is_dir()
+    assert (resolved_root / "data" / "train" / dataset_path.name).exists()
+    assert (resolved_root / "data" / "valid" / dataset_path.name).exists()
+    assert (resolved_root / "data" / "test" / dataset_path.name).exists()
+    assert walrus_cfg.data.module_parameters.well_dataset_info["custom_dataset"]["path"] == str(
+        resolved_root.resolve()
+    )
+
+
+def test_rollout_materializes_plain_hdf5_directory_for_all_splits(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    checkpoint_dir = _write_checkpoint_dir(tmp_path)
+    effective_config = tmp_path / "effective_config.yaml"
+    _write_effective_config(effective_config)
+    manifest_path = tmp_path / "walrus_tusk_manifest.yaml"
+    _write_manifest(manifest_path, effective_config, experiment_dir=tmp_path)
+    dataset_dir = tmp_path / "custom_dir"
+    dataset_dir.mkdir()
+    first = dataset_dir / "sample_a.h5"
+    second = dataset_dir / "sample_b.hdf5"
+    first.write_text("a", encoding="utf-8")
+    second.write_text("b", encoding="utf-8")
+    calls: dict[str, object] = {}
+
+    monkeypatch.setattr(runner_mod.walrus_train_module, "configure_distribution", lambda cfg: None)
+    monkeypatch.setattr(
+        runner_mod.walrus_train_module,
+        "configure_experiment",
+        lambda cfg, rank, is_distributed: (
+            cfg,
+            "unit",
+            str(tmp_path / "rollout"),
+            str(tmp_path / "rollout" / "checkpoints"),
+            str(tmp_path / "rollout" / "artifacts"),
+            str(tmp_path / "rollout" / "viz"),
+            {},
+        ),
+    )
+    monkeypatch.setattr(
+        runner_mod.walrus_train_module,
+        "train",
+        lambda *args, **kwargs: calls.setdefault("train_args", args),
+    )
+
+    result = rollout(
+        checkpoint_path=checkpoint_dir,
+        manifest_path=manifest_path,
+        dataset_path=dataset_dir,
+        dataset_id="custom_dataset",
+        output_dir=tmp_path / "rollout",
+    )
+
+    resolved_root = Path(result["resolved_dataset_root"])
+    walrus_cfg = calls["train_args"][0]
+    assert resolved_root.is_dir()
+    for split in ("train", "valid", "test"):
+        assert (resolved_root / "data" / split / first.name).exists()
+        assert (resolved_root / "data" / split / second.name).exists()
+    assert walrus_cfg.data.module_parameters.well_dataset_info["custom_dataset"]["path"] == str(
+        resolved_root.resolve()
+    )
 
 
 def test_rollout_requires_manifest_for_checkpoint(tmp_path: Path) -> None:

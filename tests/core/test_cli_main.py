@@ -8,11 +8,11 @@ from walrus_tusk.cli import main as cli_main
 def test_unified_cli_rollout_subcommand_dispatches(monkeypatch) -> None:
     calls = {}
 
-    def fake_run_rollout(**kwargs):
+    def fake_rollout(**kwargs):
         calls.update(kwargs)
         return {"output_dir": "out"}
 
-    monkeypatch.setattr(cli_main, "run_rollout_from_checkpoint", fake_run_rollout)
+    monkeypatch.setattr(cli_main, "rollout", fake_rollout)
 
     parser = cli_main.build_parser()
     args = parser.parse_args(

@@ -5,7 +5,7 @@ from .config import ResolvedExperimentConfig, load_experiment_config
 from .dataset_selector import DatasetSelector, HDF5Layout, PredictionSample
 from .dump_discovery import _latest_prediction_dump, _latest_walrus_prediction_dump, _matching_reference_dump
 from .rendering import RenderedWalrusConfig, render_walrus_config
-from .rollout_runner import run_rollout_from_checkpoint
+from .rollout_runner import rollout, run_rollout_from_checkpoint
 from .rollout_visualization import (
     _frame_to_2d,
     _render_frame_png,
@@ -42,6 +42,7 @@ __all__ = [
     "render_rollout_npz_visualizations",
     "render_video",
     "render_walrus_dump_visualizations",
+    "rollout",
     "rollout_visualization_formats",
     "run_rollout_from_checkpoint",
     "run_post_train_rollout_enabled",

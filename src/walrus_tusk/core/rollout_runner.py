@@ -205,7 +205,7 @@ def _apply_rollout_data_overrides(
     return resolved_dataset_id
 
 
-def run_rollout_from_checkpoint(
+def rollout(
     *,
     checkpoint_path: str | Path,
     manifest_path: str | Path | None = None,
@@ -354,3 +354,6 @@ def run_rollout_from_checkpoint(
     if rendered_visualizations:
         result["visualization_paths"] = [str(path) for path in rendered_visualizations]
     return result
+
+
+run_rollout_from_checkpoint = rollout

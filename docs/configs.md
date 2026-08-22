@@ -132,9 +132,9 @@ nearby parent directories for the same artifact filename.
 For programmatic use, prefer the checkpoint-first Python API:
 
 ```python
-from walrus_tusk import run_rollout_from_checkpoint
+from walrus_tusk import rollout
 
-report = run_rollout_from_checkpoint(
+report = rollout(
     checkpoint_path="outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last",
     dataset_path="/data/eval/active_matter/sample_0001.h5",
     dataset_id="active_matter_eval",
@@ -146,8 +146,10 @@ report = run_rollout_from_checkpoint(
 
 `checkpoint_path` may point to either a checkpoint directory such as
 `checkpoints/last` or directly to `full_checkpoint.pt`; walrus-tusk normalizes
-both forms internally before resolving the manifest and effective config.
-Rollout continues to use Walrus validation semantics, but walrus-tusk forces
+both forms internally before resolving the manifest and effective config. If
+you pass a checkpoint directory, walrus-tusk uses that directory as-is; it does
+not automatically search for or switch to a "best" checkpoint. Rollout
+continues to use Walrus validation semantics, but walrus-tusk forces
 `validation_mode=True` and `finetune=False` so rollout outputs are not treated
 like a new fine-tuning run.
 

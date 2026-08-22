@@ -11,7 +11,7 @@ from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.predictor import export_model_bundle
-from walrus_tusk.core.rollout_runner import run_rollout_from_checkpoint
+from walrus_tusk.core.rollout_runner import rollout
 from walrus_tusk.core.rollout_visualization import _load_yaml, visualization_channel_index
 from walrus_tusk.core.sweeps import build_sweep
 
@@ -121,7 +121,7 @@ def _handle_rollout(args: argparse.Namespace) -> None:
         field_override=args.visualization_field,
         generate_visualizations=args.generate_rollout_visuals,
     )
-    result = run_rollout_from_checkpoint(
+    result = rollout(
         checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
         manifest_path=(
             Path(args.manifest_path).expanduser().resolve()

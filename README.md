@@ -119,15 +119,15 @@ walrus-tusk export-model --checkpoint-path <path> --manifest-path <manifest.yaml
 The importable package name is `walrus_tusk` with an underscore. The public
 Python rollout API is checkpoint-first:
 
-- `run_rollout_from_checkpoint(...)` is the rollout entrypoint.
+- `rollout(...)` is the rollout entrypoint.
 
 For direct rollout from saved training artifacts, prefer the checkpoint-first
 API:
 
 ```python
-from walrus_tusk import run_rollout_from_checkpoint
+from walrus_tusk import rollout
 
-rollout_report = run_rollout_from_checkpoint(
+rollout_report = rollout(
     checkpoint_path="outputs/run/checkpoints/last",
     dataset_path="data/evaluation/run_001.h5",
     dataset_id="active_matter_eval",
@@ -143,12 +143,14 @@ rollout_report = run_rollout_from_checkpoint(
 checkpoint path, finds the first `walrus_tusk_manifest.*` while walking upward,
 and resolves `effective_config.yaml` relative to that manifest. This works best
 when checkpoints, manifests, and configs stay together in the same run
-directory. Rollout continues to use Walrus's validation pipeline under the
-hood; walrus-tusk just patches the saved Walrus config with rollout-only
-overrides such as `dataset_path`, `dataset_id`, `well_base_path`, output
-location, and visualization settings. If you omit `output_dir`, walrus-tusk
-creates a fresh dataset-labeled rollout subdirectory so repeated rollouts do
-not share the same output tree.
+directory. If you pass a checkpoint directory, walrus-tusk uses that directory
+as-is; it does not automatically search for or switch to a "best" checkpoint.
+Rollout continues to use Walrus's validation pipeline under the hood;
+walrus-tusk just patches the saved Walrus config with rollout-only overrides
+such as `dataset_path`, `dataset_id`, `well_base_path`, output location, and
+visualization settings. If you omit `output_dir`, walrus-tusk creates a fresh
+dataset-labeled rollout subdirectory so repeated rollouts do not share the same
+output tree.
 
 Use the CLI for shell scripts, sweeps, and cluster jobs; use the Python API for
 notebooks, application code, and custom orchestration.
@@ -186,7 +188,7 @@ file; `WalrusPredictor` uses the effective config to choose and order the fields
 the model expects.
 
 If you want Walrus validation-style rollout from a saved training run, use
-`run_rollout_from_checkpoint(...)`. If you want sample-level inference on your
+`rollout(...)`. If you want sample-level inference on your
 own HDF5 data, use `DatasetSelector` plus `WalrusPredictor`.
 
 ## Pretrained checkpoints

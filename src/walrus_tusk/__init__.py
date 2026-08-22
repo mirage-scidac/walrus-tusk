@@ -7,7 +7,7 @@ from walrus_tusk.core.dataset_selector import DatasetSelector, HDF5Layout, Predi
 from walrus_tusk.core.predictor import WalrusPredictor, export_model_bundle
 from walrus_tusk.core.rendering import render_walrus_config
 from walrus_tusk.core.rollout import RolloutResult
-from walrus_tusk.core.rollout_runner import run_rollout_from_checkpoint
+from walrus_tusk.core.rollout_runner import rollout, run_rollout_from_checkpoint
 
 __all__ = [
     "DatasetSelector",
@@ -22,6 +22,7 @@ __all__ = [
     "render_rollout_video",
     "render_rollout_visuals",
     "render_walrus_config",
+    "rollout",
     "run_finetune",
     "run_rollout_from_checkpoint",
 ]

@@ -8,7 +8,7 @@ import torch
 import yaml
 
 from walrus_tusk.core import rollout_runner as runner_mod
-from walrus_tusk.core.rollout_runner import run_rollout_from_checkpoint
+from walrus_tusk.core.rollout_runner import rollout
 
 
 def _write_effective_config(path: Path, *, wandb: bool = False) -> None:
@@ -59,7 +59,7 @@ def _write_manifest(path: Path, effective_config: Path, *, experiment_dir: Path 
     path.write_text(yaml.safe_dump(payload), encoding="utf-8")
 
 
-def test_run_rollout_from_checkpoint_uses_manifest_and_walrus_validation(tmp_path: Path, monkeypatch) -> None:
+def test_rollout_uses_manifest_and_walrus_validation(tmp_path: Path, monkeypatch) -> None:
     checkpoint_dir = _write_checkpoint_dir(tmp_path)
     effective_config = tmp_path / "effective_config.yaml"
     _write_effective_config(effective_config)
@@ -89,7 +89,7 @@ def test_run_rollout_from_checkpoint_uses_manifest_and_walrus_validation(tmp_pat
         lambda *args, **kwargs: calls.setdefault("args", args),
     )
 
-    result = run_rollout_from_checkpoint(
+    result = rollout(
         checkpoint_path=checkpoint_dir,
         manifest_path=manifest_path,
         dataset_path=dataset_path,
@@ -104,7 +104,7 @@ def test_run_rollout_from_checkpoint_uses_manifest_and_walrus_validation(tmp_pat
     assert walrus_cfg.trainer.max_rollout_steps == 2
 
 
-def test_run_rollout_from_checkpoint_recovers_effective_config_from_moved_sidecar_manifest(
+def test_rollout_recovers_effective_config_from_moved_sidecar_manifest(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -147,7 +147,7 @@ def test_run_rollout_from_checkpoint_recovers_effective_config_from_moved_sideca
         lambda *args, **kwargs: calls.setdefault("args", args),
     )
 
-    result = run_rollout_from_checkpoint(
+    result = rollout(
         checkpoint_path=checkpoint_dir,
         dataset_path=dataset_path,
     )
@@ -158,7 +158,7 @@ def test_run_rollout_from_checkpoint_recovers_effective_config_from_moved_sideca
     assert calls["args"][0].finetune is False
 
 
-def test_run_rollout_from_checkpoint_can_render_visualizations_from_new_rollout(
+def test_rollout_can_render_visualizations_from_new_rollout(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -208,7 +208,7 @@ def test_run_rollout_from_checkpoint_can_render_visualizations_from_new_rollout(
     monkeypatch.setattr(runner_mod.walrus_train_module, "train", fake_train)
     monkeypatch.setattr(runner_mod, "render_rollout_visuals", fake_render_rollout_visuals)
 
-    result = run_rollout_from_checkpoint(
+    result = rollout(
         checkpoint_path=checkpoint_dir,
         manifest_path=manifest_path,
         dataset_path=dataset_path,
@@ -226,7 +226,7 @@ def test_run_rollout_from_checkpoint_can_render_visualizations_from_new_rollout(
     assert result["visualization_paths"] == [str(rendered_path)]
 
 
-def test_run_rollout_from_checkpoint_applies_dataset_path_overrides(tmp_path: Path, monkeypatch) -> None:
+def test_rollout_applies_dataset_path_overrides(tmp_path: Path, monkeypatch) -> None:
     checkpoint_dir = _write_checkpoint_dir(tmp_path)
     effective_config = tmp_path / "effective_config.yaml"
     _write_effective_config(effective_config)
@@ -258,7 +258,7 @@ def test_run_rollout_from_checkpoint_applies_dataset_path_overrides(tmp_path: Pa
         lambda *args, **kwargs: calls.setdefault("train_args", args),
     )
 
-    result = run_rollout_from_checkpoint(
+    result = rollout(
         checkpoint_path=checkpoint_dir,
         manifest_path=manifest_path,
         dataset_path=dataset_path,
@@ -275,24 +275,24 @@ def test_run_rollout_from_checkpoint_applies_dataset_path_overrides(tmp_path: Pa
     assert result["well_base_path"] == str(well_base_path.resolve())
 
 
-def test_run_rollout_from_checkpoint_requires_manifest_for_checkpoint(tmp_path: Path) -> None:
+def test_rollout_requires_manifest_for_checkpoint(tmp_path: Path) -> None:
     checkpoint_dir = _write_checkpoint_dir(tmp_path)
     dataset_path = tmp_path / "sample.h5"
     dataset_path.write_text("placeholder", encoding="utf-8")
 
     with pytest.raises(ValueError, match="walrus_tusk_manifest"):
-        run_rollout_from_checkpoint(checkpoint_path=checkpoint_dir, dataset_path=dataset_path)
+        rollout(checkpoint_path=checkpoint_dir, dataset_path=dataset_path)
 
 
-def test_run_rollout_from_checkpoint_requires_valid_checkpoint_path(tmp_path: Path) -> None:
+def test_rollout_requires_valid_checkpoint_path(tmp_path: Path) -> None:
     dataset_path = tmp_path / "sample.h5"
     dataset_path.write_text("placeholder", encoding="utf-8")
 
     with pytest.raises(ValueError, match="checkpoint_path must be a Walrus checkpoint directory"):
-        run_rollout_from_checkpoint(checkpoint_path=tmp_path / "missing", dataset_path=dataset_path)
+        rollout(checkpoint_path=tmp_path / "missing", dataset_path=dataset_path)
 
 
-def test_run_rollout_from_checkpoint_rejects_incomplete_checkpoint(tmp_path: Path) -> None:
+def test_rollout_rejects_incomplete_checkpoint(tmp_path: Path) -> None:
     checkpoint_dir = tmp_path / "checkpoints" / "last"
     checkpoint_dir.mkdir(parents=True)
     effective_config = tmp_path / "effective_config.yaml"
@@ -303,10 +303,10 @@ def test_run_rollout_from_checkpoint_rejects_incomplete_checkpoint(tmp_path: Pat
     dataset_path.write_text("placeholder", encoding="utf-8")
 
     with pytest.raises(FileNotFoundError, match="metadata.pt"):
-        run_rollout_from_checkpoint(checkpoint_path=checkpoint_dir, dataset_path=dataset_path)
+        rollout(checkpoint_path=checkpoint_dir, dataset_path=dataset_path)
 
 
-def test_run_rollout_from_checkpoint_accepts_full_checkpoint_payload_path(tmp_path: Path, monkeypatch) -> None:
+def test_rollout_accepts_full_checkpoint_payload_path(tmp_path: Path, monkeypatch) -> None:
     checkpoint_dir = _write_checkpoint_dir(tmp_path)
     full_checkpoint_path = checkpoint_dir / "full_checkpoint.pt"
     effective_config = tmp_path / "effective_config.yaml"
@@ -337,7 +337,7 @@ def test_run_rollout_from_checkpoint_accepts_full_checkpoint_payload_path(tmp_pa
         lambda *args, **kwargs: calls.setdefault("train_args", args),
     )
 
-    result = run_rollout_from_checkpoint(
+    result = rollout(
         checkpoint_path=full_checkpoint_path,
         dataset_path=dataset_path,
     )
@@ -346,7 +346,7 @@ def test_run_rollout_from_checkpoint_accepts_full_checkpoint_payload_path(tmp_pa
     assert calls["train_args"][0].checkpoint.load_checkpoint_path == str(checkpoint_dir.resolve())
 
 
-def test_run_rollout_from_checkpoint_initializes_wandb_when_enabled(tmp_path: Path, monkeypatch) -> None:
+def test_rollout_initializes_wandb_when_enabled(tmp_path: Path, monkeypatch) -> None:
     checkpoint_dir = _write_checkpoint_dir(tmp_path)
     effective_config = tmp_path / "effective_config.yaml"
     _write_effective_config(effective_config, wandb=True)
@@ -386,7 +386,7 @@ def test_run_rollout_from_checkpoint_initializes_wandb_when_enabled(tmp_path: Pa
         lambda *args, **kwargs: calls.append("train"),
     )
 
-    run_rollout_from_checkpoint(
+    rollout(
         checkpoint_path=checkpoint_dir,
         manifest_path=manifest_path,
         dataset_path=dataset_path,
@@ -395,7 +395,7 @@ def test_run_rollout_from_checkpoint_initializes_wandb_when_enabled(tmp_path: Pa
     assert calls == ["init:unit_project:unit_dataset", "train", "finish"]
 
 
-def test_run_rollout_from_checkpoint_creates_distinct_default_output_dir_per_run(
+def test_rollout_creates_distinct_default_output_dir_per_run(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -442,7 +442,7 @@ def test_run_rollout_from_checkpoint_creates_distinct_default_output_dir_per_run
         lambda *args, **kwargs: None,
     )
 
-    result = run_rollout_from_checkpoint(
+    result = rollout(
         checkpoint_path=checkpoint_dir,
         manifest_path=manifest_path,
         dataset_path=dataset_path,

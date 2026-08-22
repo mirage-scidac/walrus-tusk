@@ -13,11 +13,11 @@ def test_public_api_exports_user_facing_symbols() -> None:
         "RolloutVisualization",
         "WalrusPredictor",
         "export_model_bundle",
+        "rollout",
         "render_rollout_video",
         "render_rollout_visuals",
         "render_walrus_config",
         "run_finetune",
-        "run_rollout",
         "run_rollout_from_checkpoint",
     ):
         assert hasattr(walrus_tusk, name)

@@ -5,6 +5,7 @@ __pycache__/
 
 # ignore checkpoints and configs
 **/checkpoints*
+!src/walrus_tusk/core/checkpoints.py
 
 # ignore output folders
 **/results*

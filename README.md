@@ -95,14 +95,15 @@ walrus-tusk rollout \
   --dataset-path data/evaluation/run_001.h5
 ```
 
-Example call:
+Example call with more of the settings, including the flag to generate rollout visual, which field to use, and setting max-rollout-steps to a value that doesn't limit the progression:
 ```bash
 walrus-tusk rollout \
   --checkpoint-path ./experiments/checkpoints/best/ \
   --dataset-path ./data/file.hdf5 \
   --generate-rollout-visuals \
   --rollout-visualization-format both \
-  --visualization-field latent_000
+  --visualization-field latent_000 \ 
+  --max-rollout-steps 1000
 ```
 
 

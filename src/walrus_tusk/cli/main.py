@@ -7,10 +7,11 @@ from walrus_tusk import render_rollout_video
 from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
 from walrus_tusk.cli.render_config import render_config
-from walrus_tusk.cli.run_rollout import run_rollout
+from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.predictor import export_model_bundle
+from walrus_tusk.core.rollout_runner import run_rollout_from_checkpoint
 from walrus_tusk.core.rollout_visualization import _load_yaml, visualization_channel_index
 from walrus_tusk.core.sweeps import build_sweep
 
@@ -34,10 +35,13 @@ def build_parser() -> argparse.ArgumentParser:
     finetune_parser.set_defaults(handler=_handle_finetune)
 
     rollout_parser = subparsers.add_parser("rollout", help="Run validation-style rollout")
-    rollout_parser.add_argument("--config", required=True)
-    rollout_parser.add_argument("--checkpoint-path", default=None)
+    rollout_parser.add_argument("--checkpoint-path", required=True)
+    rollout_parser.add_argument("--dataset-path", required=True)
     rollout_parser.add_argument("--manifest-path", "--training-manifest-path", dest="manifest_path", default=None)
+    rollout_parser.add_argument("--effective-config-path", default=None)
     rollout_parser.add_argument("--output-dir", default=None)
+    rollout_parser.add_argument("--dataset-id", default=None)
+    rollout_parser.add_argument("--well-base-path", default=None)
     rollout_parser.add_argument("--max-rollout-steps", type=int, default=None)
     rollout_parser.add_argument("--generate-rollout-visuals", action="store_true")
     rollout_parser.add_argument("--rollout-visualization-format", choices=["none", "gif", "mp4", "both"], default=None)
@@ -112,15 +116,36 @@ def _handle_finetune(args: argparse.Namespace) -> None:
 
 
 def _handle_rollout(args: argparse.Namespace) -> None:
-    result = run_rollout(
-        config_path=Path(args.config),
-        checkpoint_path_override=args.checkpoint_path,
-        manifest_path_override=args.manifest_path,
-        output_dir_override=args.output_dir,
-        max_rollout_steps_override=args.max_rollout_steps,
-        generate_visuals_override=True if args.generate_rollout_visuals else None,
-        rollout_visualization_format_override=args.rollout_visualization_format,
-        visualization_field_override=args.visualization_field,
+    visualization_formats, resolved_visualization_field = _visualization_config(
+        format_override=args.rollout_visualization_format,
+        field_override=args.visualization_field,
+        generate_visualizations=args.generate_rollout_visuals,
+    )
+    result = run_rollout_from_checkpoint(
+        checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
+        manifest_path=(
+            Path(args.manifest_path).expanduser().resolve()
+            if args.manifest_path is not None
+            else None
+        ),
+        effective_config_path=(
+            Path(args.effective_config_path).expanduser().resolve()
+            if args.effective_config_path is not None
+            else None
+        ),
+        output_dir=Path(args.output_dir).expanduser().resolve() if args.output_dir is not None else None,
+        dataset_path=Path(args.dataset_path).expanduser().resolve(),
+        dataset_id=args.dataset_id,
+        well_base_path=(
+            Path(args.well_base_path).expanduser().resolve()
+            if args.well_base_path is not None
+            else None
+        ),
+        max_rollout_steps=args.max_rollout_steps,
+        generate_visualizations=args.generate_rollout_visuals,
+        visualization_formats=visualization_formats,
+        visualization_field=resolved_visualization_field,
+        log=_log,
     )
     print("Rollout validation complete")
     for key, value in result.items():

@@ -12,16 +12,16 @@ def test_unified_cli_rollout_subcommand_dispatches(monkeypatch) -> None:
         calls.update(kwargs)
         return {"output_dir": "out"}
 
-    monkeypatch.setattr(cli_main, "run_rollout", fake_run_rollout)
+    monkeypatch.setattr(cli_main, "run_rollout_from_checkpoint", fake_run_rollout)
 
     parser = cli_main.build_parser()
     args = parser.parse_args(
         [
             "rollout",
-            "--config",
-            "experiment.yaml",
             "--checkpoint-path",
             "checkpoints/last",
+            "--dataset-path",
+            "dataset/sample.h5",
             "--generate-rollout-visuals",
             "--rollout-visualization-format",
             "mp4",
@@ -32,11 +32,11 @@ def test_unified_cli_rollout_subcommand_dispatches(monkeypatch) -> None:
 
     args.handler(args)
 
-    assert calls["config_path"] == Path("experiment.yaml")
-    assert calls["checkpoint_path_override"] == "checkpoints/last"
-    assert calls["generate_visuals_override"] is True
-    assert calls["rollout_visualization_format_override"] == "mp4"
-    assert calls["visualization_field_override"] == "damage"
+    assert calls["checkpoint_path"] == Path("checkpoints/last").resolve()
+    assert calls["dataset_path"] == Path("dataset/sample.h5").resolve()
+    assert calls["generate_visualizations"] is True
+    assert calls["visualization_formats"] == {"mp4"}
+    assert calls["visualization_field"] == "damage"
 
 
 def test_unified_cli_render_rollout_video_uses_public_renderer(tmp_path: Path, monkeypatch) -> None:

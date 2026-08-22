@@ -87,15 +87,13 @@ under `tests/data`:
 walrus-tusk finetune --config examples/generic/experiment_config.yaml --dry-run
 ```
 
-Run a rollout from an experiment config:
+Run a rollout from a saved checkpoint and an evaluation dataset:
 
 ```bash
-walrus-tusk rollout --config path/to/experiment.yaml
+walrus-tusk rollout \
+  --checkpoint-path outputs/run/checkpoints/last \
+  --dataset-path data/evaluation/run_001.h5
 ```
-
-The CLI rollout command is the config-driven wrapper. It resolves checkpoint,
-manifest, output directory, and visualization settings from `inference.*` in
-the YAML, then calls the checkpoint-first rollout implementation internally.
 
 Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps.
 The training manifest is enough to resolve `--visualization-field` when it
@@ -119,31 +117,9 @@ walrus-tusk export-model --checkpoint-path <path> --manifest-path <manifest.yaml
 ## Python workflow API
 
 The importable package name is `walrus_tusk` with an underscore. The public
-Python API now has two rollout layers:
+Python rollout API is checkpoint-first:
 
-- `run_rollout_from_checkpoint(...)` is the primary programmatic rollout entrypoint.
-- `run_rollout(...)` is the config-driven wrapper used by the CLI and experiment workflows.
-
-For experiment-style orchestration from Python:
-
-```python
-from pathlib import Path
-from walrus_tusk import render_config, run_finetune, run_rollout
-
-config_path = Path("path/to/experiment.yaml")
-
-render_report = render_config(config_path=config_path)
-finetune_report = run_finetune(config_path=config_path)
-
-rollout_report = run_rollout(
-    config_path=config_path,
-    checkpoint_path_override="outputs/run/checkpoints/last",
-    manifest_path_override="outputs/run/walrus_tusk_manifest.yaml",
-    generate_visuals_override=True,
-    rollout_visualization_format_override="mp4",
-    visualization_field_override="damage",
-)
-```
+- `run_rollout_from_checkpoint(...)` is the rollout entrypoint.
 
 For direct rollout from saved training artifacts, prefer the checkpoint-first
 API:
@@ -153,6 +129,8 @@ from walrus_tusk import run_rollout_from_checkpoint
 
 rollout_report = run_rollout_from_checkpoint(
     checkpoint_path="outputs/run/checkpoints/last",
+    dataset_path="data/evaluation/run_001.h5",
+    dataset_id="active_matter_eval",
     generate_visualizations=True,
     visualization_formats={"mp4"},
     visualization_field="damage",
@@ -165,7 +143,12 @@ rollout_report = run_rollout_from_checkpoint(
 checkpoint path, finds the first `walrus_tusk_manifest.*` while walking upward,
 and resolves `effective_config.yaml` relative to that manifest. This works best
 when checkpoints, manifests, and configs stay together in the same run
-directory.
+directory. Rollout continues to use Walrus's validation pipeline under the
+hood; walrus-tusk just patches the saved Walrus config with rollout-only
+overrides such as `dataset_path`, `dataset_id`, `well_base_path`, output
+location, and visualization settings. If you omit `output_dir`, walrus-tusk
+creates a fresh dataset-labeled rollout subdirectory so repeated rollouts do
+not share the same output tree.
 
 Use the CLI for shell scripts, sweeps, and cluster jobs; use the Python API for
 notebooks, application code, and custom orchestration.

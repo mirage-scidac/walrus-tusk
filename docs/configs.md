@@ -110,26 +110,15 @@ Rendered artifacts are written under `experiment.output_dir / experiment.name`:
 ## Rollout
 The shared rollout implementation is checkpoint-first: give walrus-tusk a saved
 checkpoint path, and it discovers the colocated manifest and effective config
-from there. The current CLI remains config-driven so experiment YAML can supply
-or override rollout settings.
+from there.
 
-Rollout from an experiment/config wrapper:
+Rollout from a saved checkpoint and evaluation dataset:
 
 ```bash
 walrus-tusk rollout \
-  --config rollout.yaml \
   --checkpoint-path outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last \
+  --dataset-path /data/eval/active_matter/sample_0001.h5 \
   --manifest-path outputs/walrus_tusk/thermal_demo_finetune/walrus_tusk_manifest.yaml
-```
-
-The standalone rollout config can be minimal. It does not need to duplicate the
-fine-tuning experiment YAML because the manifest resolves the rendered Walrus
-`effective_config.yaml` used for training. `run_rollout` requires a checkpoint
-path, supplied either in `inference` or by CLI flag:
-
-```yaml
-inference:
-  checkpoint_path: outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last
 ```
 
 `manifest_path` may be omitted when `walrus_tusk_manifest.yaml`,
@@ -138,18 +127,7 @@ checkpoint directory or one of its parents. Manifest artifact paths are resolved
 relative to the manifest file first, so an experiment directory can be renamed
 or moved as a unit without breaking rollout. Older manifests with absolute
 paths are still accepted; if an absolute path is stale, walrus-tusk also checks
-nearby parent directories for the same artifact filename. Optional rollout-only
-settings are:
-
-```yaml
-inference:
-  checkpoint_path: outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last
-  output_dir: outputs/walrus_tusk/thermal_demo_finetune/rollout
-  max_rollout_steps: 256
-  generate_rollout_visuals: true
-  rollout_visualization_format: mp4
-  visualization_field: damage
-```
+nearby parent directories for the same artifact filename.
 
 For programmatic use, prefer the checkpoint-first Python API:
 
@@ -158,6 +136,8 @@ from walrus_tusk import run_rollout_from_checkpoint
 
 report = run_rollout_from_checkpoint(
     checkpoint_path="outputs/walrus_tusk/thermal_demo_finetune/checkpoints/last",
+    dataset_path="/data/eval/active_matter/sample_0001.h5",
+    dataset_id="active_matter_eval",
     generate_visualizations=True,
     visualization_formats={"mp4"},
     visualization_field="damage",
@@ -167,16 +147,22 @@ report = run_rollout_from_checkpoint(
 `checkpoint_path` may point to either a checkpoint directory such as
 `checkpoints/last` or directly to `full_checkpoint.pt`; walrus-tusk normalizes
 both forms internally before resolving the manifest and effective config.
+Rollout continues to use Walrus validation semantics, but walrus-tusk forces
+`validation_mode=True` and `finetune=False` so rollout outputs are not treated
+like a new fine-tuning run.
 
-If `output_dir` is omitted, rollout artifacts are written to the manifest-local
-experiment directory under `rollout/`. If `max_rollout_steps` is omitted, the
-rollout uses the value from the saved effective Walrus config. Set
+If `output_dir` is omitted, rollout artifacts are written to a fresh
+dataset-labeled subdirectory under the manifest-local `rollout/` root, so
+separate rollouts do not reuse the same output tree. If `max_rollout_steps` is
+omitted, the rollout uses the value from the saved effective Walrus config. Set
 `generate_rollout_visuals: true` to render videos from the new rollout dumps;
 `rollout_visualization_format` may be `gif`, `mp4`, `both`, or `none`, and
 defaults to `mp4` when visualizations are enabled. The equivalent CLI flags
-(`--checkpoint-path`, `--manifest-path`, `--output-dir`, `--max-rollout-steps`,
-`--generate-rollout-visuals`, `--rollout-visualization-format`, and
-`--visualization-field`) override values in the config.
+(`--checkpoint-path`, `--manifest-path`, `--output-dir`, `--dataset-path`,
+`--dataset-id`, `--well-base-path`, `--max-rollout-steps`,
+`--generate-rollout-visuals`, `--rollout-visualization-format`,
+`--visualization-field`, and `--effective-config-path`) override the inferred
+rollout settings.
 
 For existing `ypred`/`yref` dump files, render a comparison movie without
 loading a model:

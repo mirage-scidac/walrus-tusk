@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
+from datetime import datetime
 
 from omegaconf import DictConfig, OmegaConf, open_dict
 import torch
@@ -108,6 +110,101 @@ def _resolve_rollout_paths(
     )
 
 
+def _slugify_path_component(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
+    cleaned = cleaned.strip("._-")
+    return cleaned or "dataset"
+
+
+def _rollout_dataset_label(
+    *,
+    dataset_id: str | None,
+    dataset_path: str | Path | None,
+) -> str:
+    if dataset_path is not None:
+        dataset_path_obj = Path(dataset_path)
+        if dataset_path_obj.is_file() and dataset_path_obj.suffix:
+            source_name = dataset_path_obj.stem
+        else:
+            source_name = dataset_path_obj.name or dataset_path_obj.parent.name
+    else:
+        source_name = "dataset"
+    dataset_part = _slugify_path_component(dataset_id or "dataset")
+    source_part = _slugify_path_component(source_name)
+    if source_part == dataset_part:
+        return dataset_part
+    return f"{dataset_part}_{source_part}"
+
+
+def _unique_rollout_output_dir(
+    *,
+    base_output_dir: Path,
+    dataset_id: str | None,
+    dataset_path: str | Path | None,
+) -> Path:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    label = _rollout_dataset_label(dataset_id=dataset_id, dataset_path=dataset_path)
+    candidate = base_output_dir / f"{label}_{timestamp}"
+    if not candidate.exists():
+        return candidate
+    suffix = 1
+    while True:
+        numbered = base_output_dir / f"{label}_{timestamp}_{suffix:02d}"
+        if not numbered.exists():
+            return numbered
+        suffix += 1
+
+
+def _default_rollout_dataset_id(walrus_cfg: DictConfig) -> str:
+    configured_dataset_id = walrus_cfg.get("data", {}).get("wandb_data_name")
+    if isinstance(configured_dataset_id, str) and configured_dataset_id:
+        return configured_dataset_id
+    well_dataset_info = walrus_cfg.get("data", {}).get("module_parameters", {}).get(
+        "well_dataset_info", {}
+    )
+    if isinstance(well_dataset_info, dict) and len(well_dataset_info) == 1:
+        key = next(iter(well_dataset_info))
+        return str(key)
+    raise ValueError(
+        "Rollout dataset_id could not be resolved from the saved Walrus config. "
+        "Provide an explicit dataset_id override."
+    )
+
+
+def _apply_rollout_data_overrides(
+    *,
+    walrus_cfg: DictConfig,
+    dataset_path: str | Path | None,
+    dataset_id: str | None,
+    well_base_path: str | Path | None,
+) -> str | None:
+    resolved_dataset_id = dataset_id or _default_rollout_dataset_id(walrus_cfg)
+    with open_dict(walrus_cfg):
+        walrus_cfg.data.wandb_data_name = resolved_dataset_id
+        if well_base_path is not None:
+            walrus_cfg.data.well_base_path = str(Path(well_base_path).expanduser().resolve())
+        if dataset_path is not None:
+            module_parameters = walrus_cfg.data.get("module_parameters")
+            if not isinstance(module_parameters, DictConfig):
+                raise ValueError("Saved Walrus config must define data.module_parameters for rollout.")
+            well_dataset_info = module_parameters.get("well_dataset_info")
+            if well_dataset_info is None:
+                walrus_cfg.data.module_parameters.well_dataset_info = {}
+                well_dataset_info = walrus_cfg.data.module_parameters.well_dataset_info
+            if not isinstance(well_dataset_info, DictConfig):
+                raise ValueError("Saved Walrus config data.module_parameters.well_dataset_info must be a mapping.")
+            dataset_entry = well_dataset_info.get(resolved_dataset_id)
+            if dataset_entry is None:
+                walrus_cfg.data.module_parameters.well_dataset_info[resolved_dataset_id] = {}
+                dataset_entry = walrus_cfg.data.module_parameters.well_dataset_info[resolved_dataset_id]
+            if not isinstance(dataset_entry, DictConfig):
+                raise ValueError(
+                    "Saved Walrus config well_dataset_info entries must be mappings."
+                )
+            dataset_entry.path = str(Path(dataset_path).expanduser().resolve())
+    return resolved_dataset_id
+
+
 def run_rollout_from_checkpoint(
     *,
     checkpoint_path: str | Path,
@@ -115,6 +212,9 @@ def run_rollout_from_checkpoint(
     effective_config_path: str | Path | None = None,
     output_dir: str | Path | None = None,
     max_rollout_steps: int | None = None,
+    dataset_path: str | Path | None = None,
+    dataset_id: str | None = None,
+    well_base_path: str | Path | None = None,
     generate_visualizations: bool = False,
     visualization_formats: Iterable[str] | None = None,
     visualization_field: str = "damage",
@@ -135,10 +235,23 @@ def run_rollout_from_checkpoint(
     if not isinstance(walrus_cfg, DictConfig):
         raise ValueError(f"Expected Walrus DictConfig at {resolved_effective_config_path}")
 
+    resolved_dataset_id = _apply_rollout_data_overrides(
+        walrus_cfg=walrus_cfg,
+        dataset_path=dataset_path,
+        dataset_id=dataset_id,
+        well_base_path=well_base_path,
+    )
+    if output_dir is None:
+        resolved_output_dir = _unique_rollout_output_dir(
+            base_output_dir=resolved_output_dir,
+            dataset_id=resolved_dataset_id,
+            dataset_path=dataset_path,
+        )
+
     resolved_output_dir.mkdir(parents=True, exist_ok=True)
     with open_dict(walrus_cfg):
         walrus_cfg.validation_mode = True
-        walrus_cfg.finetune = True
+        walrus_cfg.finetune = False
         walrus_cfg.folder_override = str(resolved_output_dir)
         walrus_cfg.checkpoint_override = str(checkpoint_dir)
         walrus_cfg.checkpoint.load_checkpoint_path = str(checkpoint_dir)
@@ -232,6 +345,12 @@ def run_rollout_from_checkpoint(
         "output_dir": str(resolved_output_dir),
         "max_rollout_steps": max_rollout_steps,
     }
+    if dataset_path is not None:
+        result["dataset_path"] = str(Path(dataset_path).expanduser().resolve())
+    if resolved_dataset_id is not None:
+        result["dataset_id"] = resolved_dataset_id
+    if well_base_path is not None:
+        result["well_base_path"] = str(Path(well_base_path).expanduser().resolve())
     if rendered_visualizations:
         result["visualization_paths"] = [str(path) for path in rendered_visualizations]
     return result

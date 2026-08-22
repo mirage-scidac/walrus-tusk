@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+import sys
 
+from omegaconf import DictConfig, OmegaConf
 from walrus_tusk import render_rollout_video
 from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
@@ -11,7 +14,7 @@ from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.predictor import export_model_bundle
-from walrus_tusk.core.rollout_runner import rollout
+from walrus_tusk.core.rollout_runner import _resolve_rollout_paths, rollout
 from walrus_tusk.core.rollout_visualization import _load_yaml, visualization_channel_index
 from walrus_tusk.core.sweeps import build_sweep
 
@@ -115,7 +118,58 @@ def _handle_finetune(args: argparse.Namespace) -> None:
             print(f"{key}: {value}")
 
 
+def _distributed_env_ready() -> bool:
+    return all(name in os.environ for name in ("WORLD_SIZE", "RANK", "LOCAL_RANK"))
+
+
+def _saved_rollout_distribution(args: argparse.Namespace) -> tuple[str, int]:
+    _checkpoint_dir, _manifest_path, effective_config_path, _output_dir = _resolve_rollout_paths(
+        checkpoint_path=args.checkpoint_path,
+        manifest_path=args.manifest_path,
+        effective_config_path=args.effective_config_path,
+        output_dir=args.output_dir,
+    )
+    walrus_cfg = OmegaConf.load(effective_config_path)
+    if not isinstance(walrus_cfg, DictConfig):
+        raise ValueError(f"Expected Walrus DictConfig at {effective_config_path}")
+    distribution_type = str(walrus_cfg.distribution.distribution_type)
+    local_size = int(walrus_cfg.distribution.get("local_size") or 1)
+    return distribution_type, local_size
+
+
+def _maybe_relaunch_rollout_with_torchrun(args: argparse.Namespace) -> None:
+    if _distributed_env_ready():
+        return
+    distribution_type, local_size = _saved_rollout_distribution(args)
+    if distribution_type.upper() == "LOCAL":
+        return
+    if local_size < 2:
+        raise ValueError(
+            "Saved rollout config requires distributed execution "
+            f"({distribution_type.lower()}) but local_size={local_size}. "
+            "Relaunch with torchrun after setting a valid distribution.local_size, "
+            "or rerender the saved config for local rollout."
+        )
+    command = [
+        sys.executable,
+        "-m",
+        "torch.distributed.run",
+        "--standalone",
+        f"--nproc_per_node={local_size}",
+        "-m",
+        "walrus_tusk.cli.main",
+        *sys.argv[1:],
+    ]
+    print(
+        "[rollout] Saved rollout config uses "
+        f"{distribution_type.lower()}; relaunching with torchrun on {local_size} local processes.",
+        flush=True,
+    )
+    os.execv(sys.executable, command)
+
+
 def _handle_rollout(args: argparse.Namespace) -> None:
+    _maybe_relaunch_rollout_with_torchrun(args)
     visualization_formats, resolved_visualization_field = _visualization_config(
         format_override=args.rollout_visualization_format,
         field_override=args.visualization_field,

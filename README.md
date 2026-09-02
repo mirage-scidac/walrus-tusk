@@ -124,6 +124,44 @@ walrus-tusk render-rollout-video \
   --image-output-dir outputs/run/viz/phase_field/full_trajectory_dumps/damage_frames
 ```
 
+### Experimental direct inference with `clean_rollout`
+
+> [!WARNING]
+> `clean_rollout` is still under development and testing. Use the existing
+> `rollout` command as the fallback for walrus-style validation.
+
+`clean_rollout` loads a trained model once and runs direct autoregressive
+inference without entering the Walrus training or validation loop. It accepts
+either one HDF5 trajectory or a directory of trajectories, limits each rollout
+to the available ground-truth frames, writes checkpoint- and sample-labelled
+`ypred`/`yref` NumPy files, renders an MP4 comparison, and reports timing for
+model loading and each processing phase.
+
+Run with the default output location and automatic device selection:
+
+```bash
+walrus-tusk clean_rollout \
+  --checkpoint-path /path/to/run/checkpoints/step_<number> \
+  --effective-config-path /path/to/run/effective_config.yaml \
+  --dataset-path /path/to/trajectory_or_directory \
+  --num-rollout-steps 100
+```
+
+Specify an output directory and device explicitly:
+
+```bash
+walrus-tusk clean_rollout \
+  --checkpoint-path /path/to/run/checkpoints/step_<number> \
+  --effective-config-path /path/to/run/effective_config.yaml \
+  --dataset-path /path/to/trajectory_or_directory \
+  --num-rollout-steps 100 \
+  --output-path /path/to/rollout_output \
+  --device cuda
+```
+
+When `--output-path` is omitted, outputs are written beside the checkpoint run
+under `rollout_<timestamp>/`.
+
 Export a trained checkpoint bundle for downstream inference:
 
 ```bash

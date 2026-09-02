@@ -12,6 +12,7 @@ from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
+from walrus_tusk.core.clean_rollout import clean_rollout
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.predictor import export_model_bundle
 from walrus_tusk.core.rollout_runner import _resolve_rollout_paths, rollout
@@ -50,6 +51,48 @@ def build_parser() -> argparse.ArgumentParser:
     rollout_parser.add_argument("--rollout-visualization-format", choices=["none", "gif", "mp4", "both"], default=None)
     rollout_parser.add_argument("--visualization-field", default=None)
     rollout_parser.set_defaults(handler=_handle_rollout)
+
+    clean_rollout_parser = subparsers.add_parser(
+        "clean_rollout",
+        help="Run direct checkpoint inference without the Walrus train loop",
+    )
+    clean_rollout_parser.add_argument(
+        "--checkpoint-path", "--checkpoint_path", dest="checkpoint_path", required=True
+    )
+    clean_rollout_parser.add_argument(
+        "--effective-config-path",
+        "--effective_config_path",
+        dest="effective_config_path",
+        required=True,
+        help="Path to the training run's generated effective_config.yaml",
+    )
+    clean_rollout_parser.add_argument(
+        "--dataset-path", "--dataset_path", dest="dataset_path", required=True
+    )
+    clean_rollout_parser.add_argument(
+        "--num-rollout-steps",
+        "--num_rollout_steps",
+        dest="num_rollout_steps",
+        type=int,
+        default=100,
+    )
+    clean_rollout_parser.add_argument(
+        "--input-steps", "--input_steps", dest="input_steps", type=int, default=None
+    )
+    clean_rollout_parser.add_argument(
+        "--output-path", "--output_path", dest="output_path", default=None
+    )
+    clean_rollout_parser.add_argument("--device", default="auto")
+    clean_rollout_parser.add_argument(
+        "--layout-path", "--layout_path", dest="layout_path", default=None
+    )
+    clean_rollout_parser.add_argument(
+        "--visualization-field",
+        "--visualization_field",
+        dest="visualization_field",
+        default="damage",
+    )
+    clean_rollout_parser.set_defaults(handler=_handle_clean_rollout)
 
     video_parser = subparsers.add_parser("render-rollout-video", help="Render a rollout comparison video from dumps")
     video_parser.add_argument("--ypred-path", default=None)
@@ -204,6 +247,36 @@ def _handle_rollout(args: argparse.Namespace) -> None:
     print("Rollout validation complete")
     for key, value in result.items():
         print(f"{key}: {value}")
+
+
+def _handle_clean_rollout(args: argparse.Namespace) -> None:
+    result = clean_rollout(
+        checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
+        effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
+        dataset_path=Path(args.dataset_path).expanduser().resolve(),
+        num_rollout_steps=args.num_rollout_steps,
+        input_steps=args.input_steps,
+        output_path=(
+            Path(args.output_path).expanduser().resolve()
+            if args.output_path is not None
+            else None
+        ),
+        device=args.device,
+        layout_path=(
+            Path(args.layout_path).expanduser().resolve()
+            if args.layout_path is not None
+            else None
+        ),
+        visualization_field=args.visualization_field,
+        log=_log,
+    )
+    print("Clean rollout complete")
+    print(f"output_path: {result['output_path']}")
+    for output in result["outputs"]:
+        print(
+            f"sample_{output['sample_number']:04d}: "
+            f"{output['ypred_path']} {output['yref_path']} {output['video_path']}"
+        )
 
 
 def _handle_render_rollout_video(args: argparse.Namespace) -> None:

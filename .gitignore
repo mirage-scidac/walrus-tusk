@@ -25,6 +25,13 @@ notebooks/**/outputs/
 
 # Distribution / packaging
 .Python
+bin/
+compiler_compat/
+conda-meta/
+include/
+share/
+ssl/
+etc/
 build/
 develop-eggs/
 dist/

@@ -233,6 +233,45 @@ The `.npz` contains `trajectory_id`, `timestep`, `embedding`, metadata, and
 cheap physical summaries for available fields such as `damage_max`,
 `damage_mean`, `density_mean`, or `g_c_mean`.
 
+To compare the rollout latent state with the latent state induced by ground
+truth context, add teacher-forced extraction:
+
+```bash
+walrus-tusk extract-latents \
+  --checkpoint-path /path/to/run/checkpoints/step_<number> \
+  --effective-config-path /path/to/run/effective_config.yaml \
+  --dataset-path /path/to/valid_or_test_trajectories \
+  --output-path /path/to/latents/config_name_teacher_forced.npz \
+  --config-id config_name \
+  --include-teacher-forced \
+  --device cuda
+```
+
+This writes both `autoregressive` and `teacher_forced` rows in the
+`embedding_kind` column. The teacher-forced embedding is produced by giving the
+model the ground-truth input window for each one-step prediction. The file also
+gets quantitative distance columns:
+
+- `paired_latent_l2`: L2 distance between the autoregressive embedding and the
+  matching teacher-forced embedding at the same trajectory/timestep.
+- `latent_l2_to_teacher`: the same distance for autoregressive rows and `0` for
+  teacher-forced rows.
+
+Plot the visual comparison and color by the latent-space distance:
+
+```bash
+walrus-tusk plot-latent-projection \
+  /path/to/latents/config_name_teacher_forced.npz \
+  --output-dir /path/to/latent_plots \
+  --physical-column paired_latent_l2 \
+  --format png
+```
+
+When both embedding kinds are present, projection plotting also writes
+`latent_pca_embedding_kind.png` and, if UMAP is enabled,
+`latent_umap_embedding_kind.png`. Those figures show where rollout-context
+latents and ground-truth-context latents land in the same projected space.
+
 You can compute custom per-timestep losses during extraction by passing a
 standalone Python callable. Save a file such as `custom_latent_metrics.py`:
 

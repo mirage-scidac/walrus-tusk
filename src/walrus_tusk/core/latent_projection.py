@@ -27,6 +27,7 @@ class LatentEmbeddingTable:
     embedding: np.ndarray
     trajectory_id: np.ndarray
     timestep: np.ndarray
+    embedding_kind: np.ndarray
     columns: dict[str, np.ndarray]
     metadata: dict[str, Any]
 
@@ -59,6 +60,14 @@ def load_latent_embedding(path: str | Path) -> LatentEmbeddingTable:
             payload["timestep"] if "timestep" in payload.files else np.arange(row_count),
             dtype=np.float32,
         )
+        embedding_kind = np.asarray(
+            (
+                payload["embedding_kind"]
+                if "embedding_kind" in payload.files
+                else np.full(row_count, "autoregressive")
+            ),
+            dtype=str,
+        )
         metadata = _load_metadata(payload)
         config_id = str(metadata.get("config_id") or resolved.stem)
         reserved = {
@@ -67,6 +76,7 @@ def load_latent_embedding(path: str | Path) -> LatentEmbeddingTable:
             "trajectory_path",
             "sample_index",
             "timestep",
+            "embedding_kind",
             "metadata_json",
         }
         columns = {
@@ -80,6 +90,7 @@ def load_latent_embedding(path: str | Path) -> LatentEmbeddingTable:
         embedding=embedding,
         trajectory_id=trajectory_id,
         timestep=timestep,
+        embedding_kind=embedding_kind,
         columns=columns,
         metadata=metadata,
     )
@@ -196,9 +207,14 @@ def _plot_projection_grid(
 
     for axis, table, projection_index in zip(axes_row, tables, range(len(tables))):
         projection = projections[projection_index]
-        if color_mode == "trajectory":
-            unique_ids = {value: idx for idx, value in enumerate(sorted(set(table.trajectory_id)))}
-            colors = np.asarray([unique_ids[value] for value in table.trajectory_id])
+        if color_mode in {"trajectory", "embedding_kind"}:
+            labels_source = (
+                table.trajectory_id
+                if color_mode == "trajectory"
+                else table.embedding_kind
+            )
+            unique_ids = {value: idx for idx, value in enumerate(sorted(set(labels_source)))}
+            colors = np.asarray([unique_ids[value] for value in labels_source])
             scatter = axis.scatter(
                 projection[:, 0],
                 projection[:, 1],
@@ -283,6 +299,8 @@ def plot_latent_projection(
             umap_status = "skipped_missing_dependency_or_too_few_points"
 
     color_modes = ["trajectory", "timestep"]
+    if any(len(set(table.embedding_kind.tolist())) > 1 for table in tables):
+        color_modes.append("embedding_kind")
     if selected_physical_column is not None:
         color_modes.append("physical")
 

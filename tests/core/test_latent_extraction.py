@@ -116,20 +116,42 @@ def squared_damage_error(*, predicted_fields, reference_fields, sample, steps, t
         num_rollout_steps=2,
         device="cpu",
         custom_metrics=[f"{custom_metric}:squared_damage_error"],
+        include_teacher_forced=True,
     )
 
     assert result["output_path"] == str(output_path.resolve())
-    assert result["num_rows"] == 2
+    assert result["num_rows"] == 4
     assert result["embedding_dim"] == 3
     with np.load(output_path) as payload:
         np.testing.assert_allclose(
             payload["embedding"],
-            np.asarray([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]], dtype=np.float32),
+            np.asarray(
+                [
+                    [1.0, 2.0, 3.0],
+                    [1.0, 2.0, 3.0],
+                    [1.0, 2.0, 3.0],
+                    [1.0, 2.0, 3.0],
+                ],
+                dtype=np.float32,
+            ),
         )
-        assert payload["trajectory_id"].tolist() == ["sample-a", "sample-a"]
-        assert payload["timestep"].tolist() == [2, 3]
-        np.testing.assert_allclose(payload["density_mean"], [0.5, 0.5])
-        np.testing.assert_allclose(payload["damage_max"], [35.0, 47.0])
-        np.testing.assert_allclose(payload["damage_mae"], [29.5, 41.5])
-        np.testing.assert_allclose(payload["damage_mse_custom"], [882.1667, 1734.1666], rtol=1e-5)
+        assert payload["trajectory_id"].tolist() == ["sample-a"] * 4
+        assert payload["timestep"].tolist() == [2, 3, 2, 3]
+        assert payload["embedding_kind"].tolist() == [
+            "autoregressive",
+            "autoregressive",
+            "teacher_forced",
+            "teacher_forced",
+        ]
+        np.testing.assert_allclose(payload["density_mean"], [0.5, 0.5, 0.5, 0.5])
+        np.testing.assert_allclose(payload["damage_max"], [35.0, 47.0, 35.0, 47.0])
+        np.testing.assert_allclose(payload["damage_mae"], [29.5, 41.5, 29.5, 41.5])
+        np.testing.assert_allclose(
+            payload["damage_mse_custom"],
+            [882.1667, 1734.1666, 882.1667, 1734.1666],
+            rtol=1e-5,
+        )
+        np.testing.assert_allclose(payload["paired_latent_l2"], [0.0, 0.0, 0.0, 0.0])
+        np.testing.assert_allclose(payload["latent_l2_to_teacher"], [0.0, 0.0, 0.0, 0.0])
         assert "unit_config" in str(payload["metadata_json"])
+        assert "include_teacher_forced" in str(payload["metadata_json"])

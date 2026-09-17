@@ -30,6 +30,34 @@ def _write_embeddings(path: Path, *, config_id: str, offset: float = 0.0) -> Non
     )
 
 
+def _write_teacher_forced_embeddings(path: Path) -> None:
+    np.savez_compressed(
+        path,
+        embedding=np.asarray(
+            [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.5, 1.0],
+                [0.1, 0.1, 1.0],
+                [1.2, 0.4, 1.0],
+            ],
+            dtype=np.float32,
+        ),
+        trajectory_id=np.asarray(["a", "a", "a", "a"]),
+        timestep=np.asarray([2, 3, 2, 3], dtype=np.int64),
+        embedding_kind=np.asarray(
+            [
+                "autoregressive",
+                "autoregressive",
+                "teacher_forced",
+                "teacher_forced",
+            ]
+        ),
+        paired_latent_l2=np.asarray([0.1, 0.2, 0.1, 0.2], dtype=np.float32),
+        latent_l2_to_teacher=np.asarray([0.1, 0.2, 0.0, 0.0], dtype=np.float32),
+        metadata_json=np.asarray(json.dumps({"config_id": "teacher_demo"})),
+    )
+
+
 def test_plot_latent_projection_renders_pca_colorings(tmp_path: Path) -> None:
     first = tmp_path / "first.npz"
     second = tmp_path / "second.npz"
@@ -53,6 +81,28 @@ def test_plot_latent_projection_renders_pca_colorings(tmp_path: Path) -> None:
     for path in output_paths:
         assert path.exists()
         assert path.read_bytes().startswith(b"\x89PNG")
+
+
+def test_plot_latent_projection_renders_embedding_kind_coloring(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "teacher_forced.npz"
+    _write_teacher_forced_embeddings(embeddings)
+
+    result = plot_latent_projection(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        physical_column="paired_latent_l2",
+        include_umap=False,
+    )
+
+    output_names = {Path(path).name for path in result["output_paths"]}
+    assert output_names == {
+        "latent_pca_trajectory.png",
+        "latent_pca_timestep.png",
+        "latent_pca_embedding_kind.png",
+        "latent_pca_paired_latent_l2.png",
+    }
 
 
 def test_plot_latent_projection_cli_runner_accepts_physical_column(
@@ -95,4 +145,3 @@ def test_inspect_latents_lists_plottable_columns(tmp_path: Path) -> None:
     assert result["rows"] == 4
     assert result["embedding_dim"] == 3
     assert "g_c_mean" in result["plottable_columns"]
-

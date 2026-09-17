@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import importlib.util
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -304,6 +304,7 @@ def _append_rows(
     start_step: int,
     embeddings: np.ndarray,
     summaries: dict[str, np.ndarray],
+    embedding_kind: str = "autoregressive",
 ) -> None:
     steps = int(embeddings.shape[0])
     existing_rows = len(rows["embedding"])
@@ -315,6 +316,7 @@ def _append_rows(
         rows["trajectory_path"].append(str(trajectory_path))
         rows["sample_index"].append(sample_index)
         rows["timestep"].append(start_step + 1 + i)
+        rows["embedding_kind"].append(embedding_kind)
         rows["embedding"].append(embeddings[i])
         for key in rows:
             if key not in {
@@ -322,6 +324,7 @@ def _append_rows(
                 "trajectory_path",
                 "sample_index",
                 "timestep",
+                "embedding_kind",
                 "embedding",
             } and key not in summaries:
                 rows[key].append(np.nan)
@@ -338,6 +341,10 @@ def _rectangularize(rows: dict[str, list[Any]]) -> dict[str, np.ndarray]:
         "trajectory_path": np.asarray(rows["trajectory_path"], dtype=str),
         "sample_index": np.asarray(rows["sample_index"], dtype=np.int64),
         "timestep": np.asarray(rows["timestep"], dtype=np.int64),
+        "embedding_kind": np.asarray(
+            rows.get("embedding_kind", ["autoregressive"] * count),
+            dtype=str,
+        ),
         "embedding": np.stack(rows["embedding"], axis=0).astype(np.float32, copy=False),
     }
     for key, values in rows.items():
@@ -350,6 +357,82 @@ def _rectangularize(rows: dict[str, list[Any]]) -> dict[str, np.ndarray]:
         else:
             payload[key] = np.asarray(values, dtype=np.float32)
     return payload
+
+
+def _stack_reference_fields(
+    sample: PredictionSample,
+    *,
+    variable_field_names: tuple[str, ...],
+    steps: int,
+) -> np.ndarray:
+    if not sample.reference_fields:
+        raise ValueError("Teacher-forced extraction requires reference fields.")
+    missing = [
+        name for name in variable_field_names if name not in sample.reference_fields
+    ]
+    if missing:
+        raise ValueError(
+            f"Teacher-forced extraction is missing reference fields: {missing}"
+        )
+    return np.stack(
+        [
+            np.asarray(sample.reference_fields[name], dtype=np.float32)[:, :steps]
+            for name in variable_field_names
+        ],
+        axis=-1,
+    )
+
+
+def _extract_teacher_forced_embeddings(
+    predictor: WalrusPredictor,
+    sample: PredictionSample,
+    *,
+    variable_field_names: tuple[str, ...],
+    input_steps: int,
+    steps: int,
+) -> np.ndarray:
+    references = _stack_reference_fields(
+        sample,
+        variable_field_names=variable_field_names,
+        steps=steps,
+    )
+    full_fields = np.concatenate(
+        [np.asarray(sample.input_fields, dtype=np.float32), references],
+        axis=1,
+    )
+    vectors: list[np.ndarray] = []
+    for step in range(steps):
+        window = full_fields[:, step : step + input_steps]
+        step_references = {
+            name: np.asarray(values, dtype=np.float32)[:, step : step + 1]
+            for name, values in (sample.reference_fields or {}).items()
+        }
+        teacher_sample = replace(
+            sample,
+            input_fields=window,
+            n_steps=1,
+            reference_fields=step_references,
+            start_step=(
+                int(sample.start_step)
+                if sample.start_step is not None
+                else input_steps - 1
+            )
+            + step,
+        )
+        horizon = _prediction_horizon(
+            predictor,
+            future_steps=1,
+            input_steps=input_steps,
+        )
+        with _LatentRecorder(predictor.model) as recorder:
+            predictor.predict(teacher_sample, n_steps=horizon)
+        embeddings = recorder.pooled_embeddings()
+        if embeddings.shape[0] != 1:
+            raise RuntimeError(
+                f"Expected one teacher-forced embedding, captured {embeddings.shape[0]}"
+            )
+        vectors.append(embeddings[0])
+    return np.stack(vectors, axis=0).astype(np.float32, copy=False)
 
 
 def extract_latents(
@@ -365,6 +448,7 @@ def extract_latents(
     layout_path: str | Path | None = None,
     max_trajectories: int | None = None,
     custom_metrics: Iterable[str] | None = None,
+    include_teacher_forced: bool = False,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Extract spatial-mean pooled processor latents for validation trajectories."""
@@ -422,6 +506,7 @@ def extract_latents(
         "trajectory_path": [],
         "sample_index": [],
         "timestep": [],
+        "embedding_kind": [],
         "embedding": [],
     }
     for sample_number, trajectory_path in enumerate(trajectory_files):
@@ -455,6 +540,20 @@ def extract_latents(
                 f"Expected {actual_steps} embeddings for {trajectory_path}, "
                 f"captured {embeddings.shape[0]}"
             )
+        teacher_embeddings = None
+        paired_latent_l2 = None
+        if include_teacher_forced:
+            teacher_embeddings = _extract_teacher_forced_embeddings(
+                predictor,
+                sample,
+                variable_field_names=variable_field_names,
+                input_steps=resolved_input_steps,
+                steps=actual_steps,
+            )
+            paired_latent_l2 = np.linalg.norm(
+                embeddings - teacher_embeddings,
+                axis=1,
+            ).astype(np.float32, copy=False)
         summaries = _physical_summaries(
             sample,
             constant_field_names=constant_field_names,
@@ -482,6 +581,9 @@ def extract_latents(
                 f"{sorted(overlap)}. Choose distinct output column names."
             )
         summaries.update(custom_summaries)
+        if paired_latent_l2 is not None:
+            summaries["paired_latent_l2"] = paired_latent_l2
+            summaries["latent_l2_to_teacher"] = paired_latent_l2
         trajectory_id = sample.sample_id or trajectory_path.stem
         start_step = int(
             sample.start_step
@@ -500,7 +602,29 @@ def extract_latents(
             start_step=start_step,
             embeddings=embeddings,
             summaries=summaries,
+            embedding_kind="autoregressive",
         )
+        if teacher_embeddings is not None and paired_latent_l2 is not None:
+            teacher_summaries = dict(summaries)
+            teacher_summaries["paired_latent_l2"] = paired_latent_l2
+            teacher_summaries["latent_l2_to_teacher"] = np.zeros(
+                actual_steps,
+                dtype=np.float32,
+            )
+            _append_rows(
+                rows,
+                trajectory_id=trajectory_id,
+                trajectory_path=trajectory_path,
+                sample_index=(
+                    sample_number
+                    if sample.sample_index is None
+                    else int(sample.sample_index)
+                ),
+                start_step=start_step,
+                embeddings=teacher_embeddings,
+                summaries=teacher_summaries,
+                embedding_kind="teacher_forced",
+            )
 
     payload = _rectangularize(rows)
     metadata = {
@@ -519,6 +643,7 @@ def extract_latents(
         "variable_field_names": list(variable_field_names),
         "constant_field_names": list(constant_field_names),
         "custom_metrics": [spec for spec, _metric in loaded_custom_metrics],
+        "include_teacher_forced": include_teacher_forced,
     }
     np.savez_compressed(
         resolved_output_path,

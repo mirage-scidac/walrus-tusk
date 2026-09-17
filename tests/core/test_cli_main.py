@@ -72,6 +72,7 @@ def test_unified_cli_extract_latents_dispatches(monkeypatch) -> None:
             "3",
             "--custom-metric",
             "metrics.py:custom_loss",
+            "--include-teacher-forced",
             "--device",
             "cpu",
         ]
@@ -87,6 +88,7 @@ def test_unified_cli_extract_latents_dispatches(monkeypatch) -> None:
     assert calls["num_rollout_steps"] == 5
     assert calls["max_trajectories"] == 3
     assert calls["custom_metrics"] == ["metrics.py:custom_loss"]
+    assert calls["include_teacher_forced"] is True
     assert calls["device"] == "cpu"
 
 

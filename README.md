@@ -263,14 +263,35 @@ Plot the visual comparison and color by the latent-space distance:
 walrus-tusk plot-latent-projection \
   /path/to/latents/config_name_teacher_forced.npz \
   --output-dir /path/to/latent_plots \
-  --physical-column paired_latent_l2 \
   --format png
 ```
 
 When both embedding kinds are present, projection plotting also writes
 `latent_pca_embedding_kind.png` and, if UMAP is enabled,
 `latent_umap_embedding_kind.png`. Those figures show where rollout-context
-latents and ground-truth-context latents land in the same projected space.
+latents and ground-truth-context latents land in the same projected space. It
+also writes `latent_pca_paired_latent_l2.png` and, if UMAP is enabled,
+`latent_umap_paired_latent_l2.png`.
+
+By default, paired files use the teacher-forced rows as the projection
+baseline: PCA/UMAP is fit on `teacher_forced` rows, then the selected rows are
+transformed into that same 2D coordinate system. This treats the
+ground-truth-conditioned trajectory as the reference map. To reproduce an
+older rollout-only projection from a teacher-forced file, filter to
+autoregressive rows and fit on those rows:
+
+```bash
+walrus-tusk plot-latent-projection \
+  /path/to/latents/config_name_teacher_forced.npz \
+  --output-dir /path/to/latent_plots_autoregressive \
+  --embedding-kind autoregressive \
+  --projection-fit-kind autoregressive \
+  --random-state 0 \
+  --format png
+```
+
+To intentionally fit PCA/UMAP on all rows together, pass
+`--projection-fit-kind all`.
 
 You can compute custom per-timestep losses during extraction by passing a
 standalone Python callable. Save a file such as `custom_latent_metrics.py`:

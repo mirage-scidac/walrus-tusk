@@ -179,6 +179,10 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
             "--format",
             "png",
             "--no-umap",
+            "--embedding-kind",
+            "autoregressive",
+            "--projection-fit-kind",
+            "teacher_forced",
         ]
     )
 
@@ -192,6 +196,8 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
     assert calls["physical_column"] == "g_c_mean"
     assert calls["formats"] == ["png"]
     assert calls["include_umap"] is False
+    assert calls["embedding_kind"] == "autoregressive"
+    assert calls["projection_fit_kind"] == "teacher_forced"
 
 
 def test_unified_cli_probe_latent_decodability_dispatches(monkeypatch) -> None:

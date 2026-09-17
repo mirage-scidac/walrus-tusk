@@ -18,6 +18,7 @@ DEFAULT_PHYSICAL_COLUMNS = (
     "damage_max",
     "damage_mean",
 )
+PAIRED_LATENT_DISTANCE_COLUMN = "paired_latent_l2"
 
 
 @dataclass(frozen=True)
@@ -96,14 +97,87 @@ def load_latent_embedding(path: str | Path) -> LatentEmbeddingTable:
     )
 
 
-def _pca_2d(embedding: np.ndarray) -> np.ndarray:
+def _filter_embedding_kind(
+    table: LatentEmbeddingTable,
+    embedding_kind: str | None,
+) -> LatentEmbeddingTable:
+    if embedding_kind is None or embedding_kind == "all":
+        return table
+    mask = table.embedding_kind == embedding_kind
+    if not np.any(mask):
+        available = sorted(set(table.embedding_kind.tolist()))
+        raise ValueError(
+            f"Embedding kind {embedding_kind!r} is not present in {table.path}. "
+            f"Available kinds: {available}"
+        )
+    return LatentEmbeddingTable(
+        path=table.path,
+        config_id=table.config_id,
+        embedding=table.embedding[mask],
+        trajectory_id=table.trajectory_id[mask],
+        timestep=table.timestep[mask],
+        embedding_kind=table.embedding_kind[mask],
+        columns={
+            name: np.asarray(values)[mask]
+            for name, values in table.columns.items()
+        },
+        metadata=table.metadata,
+    )
+
+
+def _fit_mask_for_kind(
+    table: LatentEmbeddingTable,
+    projection_fit_kind: str,
+) -> np.ndarray:
+    if projection_fit_kind == "all":
+        return np.ones(table.embedding.shape[0], dtype=bool)
+    if projection_fit_kind == "auto":
+        has_teacher = np.any(table.embedding_kind == "teacher_forced")
+        has_autoregressive = np.any(table.embedding_kind == "autoregressive")
+        if has_teacher and has_autoregressive:
+            return table.embedding_kind == "teacher_forced"
+        return np.ones(table.embedding.shape[0], dtype=bool)
+    mask = table.embedding_kind == projection_fit_kind
+    if not np.any(mask):
+        available = sorted(set(table.embedding_kind.tolist()))
+        raise ValueError(
+            f"Projection fit kind {projection_fit_kind!r} is not present in "
+            f"{table.path}. Available kinds: {available}"
+        )
+    return mask
+
+
+def _resolved_projection_fit_kind(
+    table: LatentEmbeddingTable,
+    projection_fit_kind: str,
+) -> str:
+    if projection_fit_kind != "auto":
+        return projection_fit_kind
+    has_teacher = np.any(table.embedding_kind == "teacher_forced")
+    has_autoregressive = np.any(table.embedding_kind == "autoregressive")
+    return "teacher_forced" if has_teacher and has_autoregressive else "all"
+
+
+def _pca_2d(
+    embedding: np.ndarray,
+    *,
+    fit_mask: np.ndarray | None = None,
+) -> np.ndarray:
     if embedding.shape[0] < 1:
         raise ValueError("Cannot project an empty embedding matrix.")
-    centered = embedding - np.nanmean(embedding, axis=0, keepdims=True)
+    if fit_mask is None:
+        fit_mask = np.ones(embedding.shape[0], dtype=bool)
+    fit_embedding = embedding[fit_mask]
+    if fit_embedding.shape[0] < 1:
+        raise ValueError("Cannot fit PCA projection with no fit rows.")
+    center = np.nanmean(fit_embedding, axis=0, keepdims=True)
+    centered = embedding - center
     centered = np.nan_to_num(centered, nan=0.0, posinf=0.0, neginf=0.0)
-    if embedding.shape[0] == 1:
-        return np.zeros((1, 2), dtype=np.float32)
-    _u, _s, vt = np.linalg.svd(centered, full_matrices=False)
+    fit_centered = fit_embedding - center
+    fit_centered = np.nan_to_num(fit_centered, nan=0.0, posinf=0.0, neginf=0.0)
+    if fit_embedding.shape[0] == 1:
+        return np.zeros((embedding.shape[0], 2), dtype=np.float32)
+    _u, _s, vt = np.linalg.svd(fit_centered, full_matrices=False)
     components = vt[:2].T
     projected = centered @ components
     if projected.shape[1] == 1:
@@ -114,17 +188,32 @@ def _pca_2d(embedding: np.ndarray) -> np.ndarray:
     return projected[:, :2].astype(np.float32, copy=False)
 
 
-def _umap_2d(embedding: np.ndarray, *, random_state: int) -> np.ndarray | None:
+def _umap_2d(
+    embedding: np.ndarray,
+    *,
+    random_state: int,
+    fit_mask: np.ndarray | None = None,
+) -> np.ndarray | None:
     try:
         from umap import UMAP  # type: ignore
     except ModuleNotFoundError:
         return None
-    if embedding.shape[0] < 3:
+    if fit_mask is None:
+        fit_mask = np.ones(embedding.shape[0], dtype=bool)
+    fit_count = int(np.count_nonzero(fit_mask))
+    if fit_count < 3:
         return None
     clean = np.nan_to_num(embedding, nan=0.0, posinf=0.0, neginf=0.0)
-    n_neighbors = min(15, max(2, clean.shape[0] - 1))
+    fit_clean = clean[fit_mask]
+    n_neighbors = min(15, max(2, fit_clean.shape[0] - 1))
     reducer = UMAP(n_components=2, n_neighbors=n_neighbors, random_state=random_state)
-    return np.asarray(reducer.fit_transform(clean), dtype=np.float32)
+    if np.all(fit_mask):
+        return np.asarray(reducer.fit_transform(clean), dtype=np.float32)
+    reducer.fit(fit_clean)
+    projected = np.empty((clean.shape[0], 2), dtype=np.float32)
+    projected[fit_mask] = np.asarray(reducer.embedding_, dtype=np.float32)
+    projected[~fit_mask] = np.asarray(reducer.transform(clean[~fit_mask]), dtype=np.float32)
+    return projected
 
 
 def _choose_physical_column(
@@ -145,6 +234,31 @@ def _choose_physical_column(
         if candidate in available:
             return candidate
     return None
+
+
+def _physical_columns_to_plot(
+    tables: Iterable[LatentEmbeddingTable],
+    requested: str | None,
+) -> list[str]:
+    tables_list = list(tables)
+    available = set.intersection(
+        *(set(table.columns) for table in tables_list),
+    )
+    if requested is not None:
+        if requested not in available:
+            raise KeyError(
+                f"Physical column {requested!r} is not present in every embedding file. "
+                f"Common columns: {sorted(available)}"
+            )
+        return [requested]
+
+    columns: list[str] = []
+    if PAIRED_LATENT_DISTANCE_COLUMN in available:
+        columns.append(PAIRED_LATENT_DISTANCE_COLUMN)
+    default_column = _choose_physical_column(tables_list, None)
+    if default_column is not None and default_column not in columns:
+        columns.append(default_column)
+    return columns
 
 
 def _numeric_range(values_by_config: list[np.ndarray]) -> tuple[float, float]:
@@ -274,23 +388,43 @@ def plot_latent_projection(
     formats: Iterable[str] = ("png",),
     include_umap: bool = True,
     random_state: int = 0,
+    embedding_kind: str | None = None,
+    projection_fit_kind: str = "auto",
 ) -> dict[str, Any]:
-    tables = [load_latent_embedding(path) for path in embedding_files]
+    tables = [
+        _filter_embedding_kind(load_latent_embedding(path), embedding_kind)
+        for path in embedding_files
+    ]
     if not tables:
         raise ValueError("At least one embeddings file is required.")
     output_root = Path(output_dir).expanduser().resolve()
     normalized_formats = tuple(sorted({str(fmt).lower().lstrip(".") for fmt in formats}))
     if not normalized_formats:
         raise ValueError("At least one output format is required.")
-    selected_physical_column = _choose_physical_column(tables, physical_column)
+    physical_columns = _physical_columns_to_plot(tables, physical_column)
+    fit_masks = [
+        _fit_mask_for_kind(table, projection_fit_kind)
+        for table in tables
+    ]
+    resolved_fit_kinds = [
+        _resolved_projection_fit_kind(table, projection_fit_kind)
+        for table in tables
+    ]
 
-    pca_projections = [_pca_2d(table.embedding) for table in tables]
+    pca_projections = [
+        _pca_2d(table.embedding, fit_mask=fit_mask)
+        for table, fit_mask in zip(tables, fit_masks)
+    ]
     projection_sets: list[tuple[str, list[np.ndarray]]] = [("pca", pca_projections)]
     umap_status = "not_requested"
     if include_umap:
         umap_projections = [
-            _umap_2d(table.embedding, random_state=random_state)
-            for table in tables
+            _umap_2d(
+                table.embedding,
+                random_state=random_state,
+                fit_mask=fit_mask,
+            )
+            for table, fit_mask in zip(tables, fit_masks)
         ]
         if all(projection is not None for projection in umap_projections):
             projection_sets.append(("umap", [projection for projection in umap_projections if projection is not None]))
@@ -301,26 +435,31 @@ def plot_latent_projection(
     color_modes = ["trajectory", "timestep"]
     if any(len(set(table.embedding_kind.tolist())) > 1 for table in tables):
         color_modes.append("embedding_kind")
-    if selected_physical_column is not None:
-        color_modes.append("physical")
 
     outputs: list[str] = []
     for projection_name, projections in projection_sets:
         for color_mode in color_modes:
             for fmt in normalized_formats:
-                suffix = (
-                    selected_physical_column
-                    if color_mode == "physical"
-                    else color_mode
-                )
-                path = output_root / f"latent_{projection_name}_{suffix}.{fmt}"
+                path = output_root / f"latent_{projection_name}_{color_mode}.{fmt}"
                 rendered = _plot_projection_grid(
                     tables=tables,
                     projections=projections,
                     color_mode=color_mode,
                     output_path=path,
                     projection_name=projection_name,
-                    physical_column=selected_physical_column,
+                    physical_column=None,
+                )
+                outputs.append(str(rendered))
+        for physical_column_name in physical_columns:
+            for fmt in normalized_formats:
+                path = output_root / f"latent_{projection_name}_{physical_column_name}.{fmt}"
+                rendered = _plot_projection_grid(
+                    tables=tables,
+                    projections=projections,
+                    color_mode="physical",
+                    output_path=path,
+                    projection_name=projection_name,
+                    physical_column=physical_column_name,
                 )
                 outputs.append(str(rendered))
 
@@ -328,6 +467,10 @@ def plot_latent_projection(
         "output_dir": str(output_root),
         "output_paths": outputs,
         "config_ids": [table.config_id for table in tables],
-        "physical_column": selected_physical_column,
+        "physical_column": physical_columns[0] if physical_columns else None,
+        "physical_columns": physical_columns,
         "umap_status": umap_status,
+        "embedding_kind": embedding_kind or "all",
+        "projection_fit_kind": projection_fit_kind,
+        "resolved_projection_fit_kinds": resolved_fit_kinds,
     }

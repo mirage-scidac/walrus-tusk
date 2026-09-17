@@ -37,6 +37,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only render PCA plots; by default UMAP is rendered when umap-learn is installed.",
     )
     parser.add_argument("--random-state", type=int, default=0, help="Random seed for UMAP when rendered")
+    parser.add_argument(
+        "--embedding-kind",
+        choices=["all", "autoregressive", "teacher_forced"],
+        default="all",
+        help=(
+            "Rows to project when the file contains teacher-forced embeddings. "
+            "Use autoregressive to reproduce rollout-only projections."
+        ),
+    )
+    parser.add_argument(
+        "--projection-fit-kind",
+        choices=["auto", "all", "autoregressive", "teacher_forced"],
+        default="auto",
+        help=(
+            "Rows used to fit PCA/UMAP before transforming plotted rows. "
+            "auto fits teacher_forced rows when paired embeddings are present."
+        ),
+    )
     return parser
 
 
@@ -48,6 +66,8 @@ def run_plot_latent_projection(
     formats: list[str] | None = None,
     include_umap: bool = True,
     random_state: int = 0,
+    embedding_kind: str = "all",
+    projection_fit_kind: str = "auto",
 ) -> dict[str, object]:
     return plot_latent_projection(
         embedding_files=embedding_files,
@@ -56,6 +76,8 @@ def run_plot_latent_projection(
         formats=formats or ["png"],
         include_umap=include_umap,
         random_state=random_state,
+        embedding_kind=embedding_kind,
+        projection_fit_kind=projection_fit_kind,
     )
 
 
@@ -68,6 +90,8 @@ def main() -> None:
         formats=args.formats,
         include_umap=not args.no_umap,
         random_state=args.random_state,
+        embedding_kind=args.embedding_kind,
+        projection_fit_kind=args.projection_fit_kind,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

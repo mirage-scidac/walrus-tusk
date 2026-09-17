@@ -92,15 +92,40 @@ def test_plot_latent_projection_renders_embedding_kind_coloring(
     result = plot_latent_projection(
         embedding_files=[embeddings],
         output_dir=tmp_path / "plots",
-        physical_column="paired_latent_l2",
         include_umap=False,
     )
 
     output_names = {Path(path).name for path in result["output_paths"]}
+    assert result["physical_columns"] == ["paired_latent_l2"]
+    assert result["resolved_projection_fit_kinds"] == ["teacher_forced"]
     assert output_names == {
         "latent_pca_trajectory.png",
         "latent_pca_timestep.png",
         "latent_pca_embedding_kind.png",
+        "latent_pca_paired_latent_l2.png",
+    }
+
+
+def test_plot_latent_projection_can_filter_to_autoregressive_rows(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "teacher_forced.npz"
+    _write_teacher_forced_embeddings(embeddings)
+
+    result = plot_latent_projection(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        physical_column="paired_latent_l2",
+        include_umap=False,
+        embedding_kind="autoregressive",
+    )
+
+    output_names = {Path(path).name for path in result["output_paths"]}
+    assert result["embedding_kind"] == "autoregressive"
+    assert result["resolved_projection_fit_kinds"] == ["all"]
+    assert output_names == {
+        "latent_pca_trajectory.png",
+        "latent_pca_timestep.png",
         "latent_pca_paired_latent_l2.png",
     }
 
@@ -129,6 +154,8 @@ def test_plot_latent_projection_cli_runner_accepts_physical_column(
         output_dir=Path(args.output_dir),
         physical_column=args.physical_column,
         include_umap=not args.no_umap,
+        embedding_kind="all",
+        projection_fit_kind="auto",
     )
 
     assert result["physical_column"] == "g_c_mean"

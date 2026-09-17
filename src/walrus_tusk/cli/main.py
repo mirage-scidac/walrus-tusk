@@ -271,6 +271,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="Random seed for UMAP when rendered",
     )
+    latent_plot_parser.add_argument(
+        "--embedding-kind",
+        choices=["all", "autoregressive", "teacher_forced"],
+        default="all",
+        help=(
+            "Rows to project when the file contains teacher-forced embeddings. "
+            "Use autoregressive to reproduce rollout-only projections."
+        ),
+    )
+    latent_plot_parser.add_argument(
+        "--projection-fit-kind",
+        choices=["auto", "all", "autoregressive", "teacher_forced"],
+        default="auto",
+        help=(
+            "Rows used to fit PCA/UMAP before transforming plotted rows. "
+            "auto fits teacher_forced rows when paired embeddings are present."
+        ),
+    )
     latent_plot_parser.set_defaults(handler=_handle_plot_latent_projection)
 
     probe_parser = subparsers.add_parser(
@@ -639,6 +657,8 @@ def _handle_plot_latent_projection(args: argparse.Namespace) -> None:
         formats=args.formats,
         include_umap=not args.no_umap,
         random_state=args.random_state,
+        embedding_kind=args.embedding_kind,
+        projection_fit_kind=args.projection_fit_kind,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

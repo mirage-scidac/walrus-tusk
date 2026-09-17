@@ -95,3 +95,4 @@ def test_inspect_latents_lists_plottable_columns(tmp_path: Path) -> None:
     assert result["rows"] == 4
     assert result["embedding_dim"] == 3
     assert "g_c_mean" in result["plottable_columns"]
+

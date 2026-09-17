@@ -29,10 +29,16 @@ conda create -n walrus-tusk python=3.11 jupyterlab ipykernel
 conda activate walrus-tusk
 ```
 
-3. Install optional runtime tools (ffmpeg for video rendering):
+3. Install runtime and analysis packages from `conda-forge`.
+
+Use conda for compiled scientific packages (`numpy`, `pandas`, `scikit-learn`,
+`umap-learn`) so they are ABI-compatible. This avoids errors such as
+`ValueError: numpy.dtype size changed` when UMAP imports scikit-learn/pandas.
 
 ```bash
-conda install -n walrus-tusk -c conda-forge ffmpeg imageio-ffmpeg
+conda install -n walrus-tusk -c conda-forge \
+  numpy pandas scikit-learn umap-learn h5py matplotlib \
+  ffmpeg imageio-ffmpeg
 ```
 
 4. Install Walrus (the underlying model library) in the environment. If you have a local sibling checkout of `walrus` you can install it editable, otherwise install via your project's preferred source (git, PyPI, or internal registry):
@@ -45,6 +51,40 @@ pip install -e .
 ```
 
 Use an editable install for iterative development across dependent repositories.
+
+If you are not using conda for the analysis stack, the package also exposes a
+pip extra:
+
+```bash
+pip install -e ".[latent]"
+```
+
+Avoid mixing pip-installed and conda-installed copies of `numpy`, `pandas`,
+`scikit-learn`, and `umap-learn` in the same environment. If an existing
+environment shows a NumPy/pandas/sklearn binary incompatibility, repair it with:
+
+```bash
+conda activate walrus-tusk
+pip uninstall -y numpy pandas scikit-learn scikit-learn-intelex umap-learn numba pynndescent
+conda install -c conda-forge --update-deps --force-reinstall \
+  numpy pandas scikit-learn umap-learn numba pynndescent
+```
+
+Check the latent analysis imports with:
+
+```bash
+python - <<'PY'
+import numpy
+import pandas
+import sklearn
+from umap import UMAP
+
+print("numpy", numpy.__version__)
+print("pandas", pandas.__version__)
+print("sklearn", sklearn.__version__)
+print("UMAP import ok", UMAP)
+PY
+```
 
 ## Running tests
 

@@ -19,6 +19,15 @@ dependencies = [
     # "walrus @ git+https://github.com/PolymathicAI/walrus.git",
 ]
 
+[project.optional-dependencies]
+latent = [
+    "h5py",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "umap-learn",
+]
+
 [project.scripts]
 walrus-tusk = "walrus_tusk.cli.main:main"
 walrus-tusk-make-sweep = "walrus_tusk.cli.make_sweep:main"

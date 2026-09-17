@@ -43,6 +43,231 @@ def test_unified_cli_rollout_subcommand_dispatches(monkeypatch) -> None:
     assert calls["visualization_field"] == "damage"
 
 
+def test_unified_cli_extract_latents_dispatches(monkeypatch) -> None:
+    calls = {}
+
+    def fake_extract_latents(**kwargs):
+        calls.update(kwargs)
+        return {"output_path": "latents.npz", "num_rows": 2}
+
+    monkeypatch.setattr(cli_main, "extract_latents", fake_extract_latents)
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "extract-latents",
+            "--checkpoint-path",
+            "checkpoints/last",
+            "--effective-config-path",
+            "effective_config.yaml",
+            "--dataset-path",
+            "dataset",
+            "--output-path",
+            "latents.npz",
+            "--config-id",
+            "M_d",
+            "--num-rollout-steps",
+            "5",
+            "--max-trajectories",
+            "3",
+            "--custom-metric",
+            "metrics.py:custom_loss",
+            "--device",
+            "cpu",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["checkpoint_path"] == Path("checkpoints/last").resolve()
+    assert calls["effective_config_path"] == Path("effective_config.yaml").resolve()
+    assert calls["dataset_path"] == Path("dataset").resolve()
+    assert calls["output_path"] == Path("latents.npz").resolve()
+    assert calls["config_id"] == "M_d"
+    assert calls["num_rollout_steps"] == 5
+    assert calls["max_trajectories"] == 3
+    assert calls["custom_metrics"] == ["metrics.py:custom_loss"]
+    assert calls["device"] == "cpu"
+
+
+def test_unified_cli_inspect_latents_dispatches(monkeypatch) -> None:
+    calls = {}
+
+    def fake_inspect_latents(**kwargs):
+        calls.update(kwargs)
+        return {
+            "path": "embeddings.npz",
+            "config_id": "demo",
+            "rows": 1,
+            "embedding_dim": 2,
+            "plottable_columns": ["damage_mae"],
+        }
+
+    monkeypatch.setattr(cli_main, "inspect_latents", fake_inspect_latents)
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(["inspect-latents", "embeddings.npz"])
+
+    args.handler(args)
+
+    assert calls["embedding_file"] == Path("embeddings.npz").resolve()
+
+
+def test_unified_cli_add_latent_column_dispatches(monkeypatch) -> None:
+    calls = {}
+
+    def fake_run_add_latent_column(**kwargs):
+        calls.update(kwargs)
+        return {"output_path": "augmented.npz"}
+
+    monkeypatch.setattr(cli_main, "run_add_latent_column", fake_run_add_latent_column)
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "add-latent-column",
+            "--input",
+            "latents.npz",
+            "--csv",
+            "loss.csv",
+            "--output",
+            "augmented.npz",
+            "--value-column",
+            "my_loss",
+            "--output-column",
+            "custom_loss",
+            "--missing",
+            "error",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["input_path"] == Path("latents.npz").resolve()
+    assert calls["csv_path"] == Path("loss.csv").resolve()
+    assert calls["output_path"] == Path("augmented.npz").resolve()
+    assert calls["value_column"] == "my_loss"
+    assert calls["output_column"] == "custom_loss"
+    assert calls["missing"] == "error"
+
+
+def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
+    calls = {}
+
+    def fake_run_plot_latent_projection(**kwargs):
+        calls.update(kwargs)
+        return {"output_paths": ["plot.png"]}
+
+    monkeypatch.setattr(
+        cli_main,
+        "run_plot_latent_projection",
+        fake_run_plot_latent_projection,
+    )
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "plot-latent-projection",
+            "first.npz",
+            "second.npz",
+            "--output-dir",
+            "plots",
+            "--physical-column",
+            "g_c_mean",
+            "--format",
+            "png",
+            "--no-umap",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["embedding_files"] == [
+        Path("first.npz").resolve(),
+        Path("second.npz").resolve(),
+    ]
+    assert calls["output_dir"] == Path("plots").resolve()
+    assert calls["physical_column"] == "g_c_mean"
+    assert calls["formats"] == ["png"]
+    assert calls["include_umap"] is False
+
+
+def test_unified_cli_probe_latent_decodability_dispatches(monkeypatch) -> None:
+    calls = {}
+
+    def fake_run_probe_latent_decodability(**kwargs):
+        calls.update(kwargs)
+        return {"results": []}
+
+    monkeypatch.setattr(
+        cli_main,
+        "run_probe_latent_decodability",
+        fake_run_probe_latent_decodability,
+    )
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "probe-latent-decodability",
+            "embeddings.npz",
+            "--output-csv",
+            "probe.csv",
+            "--continuous-target",
+            "damage_max",
+            "--initiation-column",
+            "damage_max",
+            "--initiation-threshold",
+            "0.5",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["embedding_files"] == [Path("embeddings.npz").resolve()]
+    assert calls["output_csv"] == Path("probe.csv").resolve()
+    assert calls["continuous_target"] == "damage_max"
+    assert calls["initiation_column"] == "damage_max"
+    assert calls["initiation_threshold"] == 0.5
+
+
+def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
+    calls = {}
+
+    def fake_run_plot_latent_velocity(**kwargs):
+        calls.update(kwargs)
+        return {"output_path": "velocity.png"}
+
+    monkeypatch.setattr(
+        cli_main,
+        "run_plot_latent_velocity",
+        fake_run_plot_latent_velocity,
+    )
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "plot-latent-velocity",
+            "embeddings.npz",
+            "--output",
+            "velocity.png",
+            "--max-trajectories",
+            "2",
+            "--initiation-column",
+            "damage_max",
+            "--initiation-threshold",
+            "0.5",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["embedding_files"] == [Path("embeddings.npz").resolve()]
+    assert calls["output_path"] == Path("velocity.png").resolve()
+    assert calls["max_trajectories"] == 2
+    assert calls["initiation_column"] == "damage_max"
+    assert calls["initiation_threshold"] == 0.5
+
+
 def test_unified_cli_rollout_relaunches_with_torchrun_when_saved_config_is_distributed(
     tmp_path: Path,
     monkeypatch,

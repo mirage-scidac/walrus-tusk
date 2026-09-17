@@ -7,13 +7,19 @@ import sys
 
 from omegaconf import DictConfig, OmegaConf
 from walrus_tusk import render_rollout_video
+from walrus_tusk.cli.add_latent_column import run_add_latent_column
 from walrus_tusk.cli.finetune import run_finetune
+from walrus_tusk.cli.inspect_latents import inspect_latents
+from walrus_tusk.cli.plot_latent_projection import run_plot_latent_projection
+from walrus_tusk.cli.plot_latent_velocity import run_plot_latent_velocity
 from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
+from walrus_tusk.cli.probe_latent_decodability import run_probe_latent_decodability
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
 from walrus_tusk.core.clean_rollout import clean_rollout
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
+from walrus_tusk.core.latent_extraction import extract_latents
 from walrus_tusk.core.predictor import export_model_bundle
 from walrus_tusk.core.rollout_runner import _resolve_rollout_paths, rollout
 from walrus_tusk.core.rollout_visualization import _load_yaml, visualization_channel_index
@@ -94,6 +100,84 @@ def build_parser() -> argparse.ArgumentParser:
     )
     clean_rollout_parser.set_defaults(handler=_handle_clean_rollout)
 
+    latents_parser = subparsers.add_parser(
+        "extract-latents",
+        help="Extract pooled processor latents from validation trajectories",
+    )
+    latents_parser.add_argument(
+        "--checkpoint-path", "--checkpoint_path", dest="checkpoint_path", required=True
+    )
+    latents_parser.add_argument(
+        "--effective-config-path",
+        "--effective_config_path",
+        dest="effective_config_path",
+        required=True,
+    )
+    latents_parser.add_argument(
+        "--dataset-path", "--dataset_path", dest="dataset_path", required=True
+    )
+    latents_parser.add_argument(
+        "--output-path", "--output_path", dest="output_path", required=True
+    )
+    latents_parser.add_argument("--config-id", "--config_id", dest="config_id", default=None)
+    latents_parser.add_argument(
+        "--num-rollout-steps",
+        "--num_rollout_steps",
+        dest="num_rollout_steps",
+        type=int,
+        default=None,
+        help="Optional cap on future timesteps per trajectory; omitted means all available steps.",
+    )
+    latents_parser.add_argument(
+        "--input-steps", "--input_steps", dest="input_steps", type=int, default=None
+    )
+    latents_parser.add_argument("--device", default="auto")
+    latents_parser.add_argument(
+        "--layout-path", "--layout_path", dest="layout_path", default=None
+    )
+    latents_parser.add_argument(
+        "--max-trajectories",
+        "--max_trajectories",
+        dest="max_trajectories",
+        type=int,
+        default=None,
+    )
+    latents_parser.add_argument(
+        "--custom-metric",
+        "--custom_metric",
+        dest="custom_metrics",
+        action="append",
+        default=None,
+        help=(
+            "Python callable loaded as /path/to/file.py:function_name. The callable "
+            "receives predicted_fields, reference_fields, sample, steps, and "
+            "trajectory_path, and returns {column_name: per_timestep_values}. "
+            "Can be repeated."
+        ),
+    )
+    latents_parser.set_defaults(handler=_handle_extract_latents)
+
+    inspect_latents_parser = subparsers.add_parser(
+        "inspect-latents",
+        help="List plottable columns in a latent embeddings .npz file",
+    )
+    inspect_latents_parser.add_argument("embedding_file")
+    inspect_latents_parser.set_defaults(handler=_handle_inspect_latents)
+
+    add_latent_column_parser = subparsers.add_parser(
+        "add-latent-column",
+        help="Merge a custom per-timestep loss/metric CSV column into a latent .npz file",
+    )
+    add_latent_column_parser.add_argument("--input", required=True, help="Input .npz from extract-latents")
+    add_latent_column_parser.add_argument("--csv", required=True, help="CSV with trajectory_id, timestep, and value columns")
+    add_latent_column_parser.add_argument("--output", required=True, help="Output .npz path")
+    add_latent_column_parser.add_argument("--value-column", required=True, help="Numeric CSV column to merge")
+    add_latent_column_parser.add_argument("--output-column", default=None, help="Column name to write; defaults to --value-column")
+    add_latent_column_parser.add_argument("--trajectory-column", default="trajectory_id")
+    add_latent_column_parser.add_argument("--timestep-column", default="timestep")
+    add_latent_column_parser.add_argument("--missing", choices=["nan", "error"], default="nan")
+    add_latent_column_parser.set_defaults(handler=_handle_add_latent_column)
+
     video_parser = subparsers.add_parser("render-rollout-video", help="Render a rollout comparison video from dumps")
     video_parser.add_argument("--ypred-path", default=None)
     video_parser.add_argument("--yref-path", default=None)
@@ -133,6 +217,116 @@ def build_parser() -> argparse.ArgumentParser:
     plot_parser.add_argument("--channel-index", type=int, default=0)
     plot_parser.add_argument("--output-pdf", default=None)
     plot_parser.set_defaults(handler=_handle_plot_rollout_fields)
+
+    latent_plot_parser = subparsers.add_parser(
+        "plot-latent-projection",
+        help="Plot PCA/UMAP projections from latent embedding .npz files",
+    )
+    latent_plot_parser.add_argument(
+        "embedding_files",
+        nargs="+",
+        help="One or more .npz files produced by extract-latents",
+    )
+    latent_plot_parser.add_argument(
+        "--output-dir",
+        required=True,
+        help="Directory where projection figures are written",
+    )
+    latent_plot_parser.add_argument(
+        "--physical-column",
+        default=None,
+        help=(
+            "Numeric column used for physical-color plots, e.g. damage_mae, "
+            "damage_rmse, damage_max, g_c_mean. Use `walrus-tusk inspect-latents "
+            "<file.npz>` to list columns. If omitted, a default available physical "
+            "column is selected."
+        ),
+    )
+    latent_plot_parser.add_argument(
+        "--format",
+        dest="formats",
+        action="append",
+        default=None,
+        help="Output format, e.g. png or pdf. Can be repeated. Defaults to png.",
+    )
+    latent_plot_parser.add_argument(
+        "--no-umap",
+        action="store_true",
+        help="Only render PCA plots; by default UMAP is rendered when umap-learn is installed.",
+    )
+    latent_plot_parser.add_argument(
+        "--random-state",
+        type=int,
+        default=0,
+        help="Random seed for UMAP when rendered",
+    )
+    latent_plot_parser.set_defaults(handler=_handle_plot_latent_projection)
+
+    probe_parser = subparsers.add_parser(
+        "probe-latent-decodability",
+        help="Fit simple linear probes from latent embeddings to physical targets",
+    )
+    probe_parser.add_argument("embedding_files", nargs="+")
+    probe_parser.add_argument("--output-csv", default=None, help="Optional CSV path for probe results")
+    probe_parser.add_argument(
+        "--continuous-target",
+        default=None,
+        help=(
+            "Numeric target column for linear regression, e.g. damage_mae, "
+            "damage_max, g_c_mean. Use `walrus-tusk inspect-latents <file.npz>` "
+            "to list columns. If omitted, a default available physical column is selected."
+        ),
+    )
+    probe_parser.add_argument(
+        "--initiation-column",
+        default=None,
+        help=(
+            "Numeric column used with --initiation-threshold to create a binary "
+            "pre/post label, e.g. damage_max or damage_mae."
+        ),
+    )
+    probe_parser.add_argument(
+        "--initiation-threshold",
+        type=float,
+        default=None,
+        help="Threshold for --initiation-column. Both flags are required for binary metrics.",
+    )
+    probe_parser.add_argument(
+        "--test-fraction",
+        type=float,
+        default=0.25,
+        help="Fraction of trajectories held out for testing.",
+    )
+    probe_parser.add_argument("--random-state", type=int, default=0, help="Random seed for trajectory split")
+    probe_parser.set_defaults(handler=_handle_probe_latent_decodability)
+
+    velocity_parser = subparsers.add_parser(
+        "plot-latent-velocity",
+        help="Plot latent step-to-step displacement over rollout time",
+    )
+    velocity_parser.add_argument("embedding_files", nargs="+")
+    velocity_parser.add_argument("--output", required=True, help="Output image path, e.g. velocity.png")
+    velocity_parser.add_argument(
+        "--max-trajectories",
+        type=int,
+        default=4,
+        help="Maximum number of trajectories plotted per embedding file.",
+    )
+    velocity_parser.add_argument(
+        "--initiation-column",
+        default=None,
+        help=(
+            "Optional numeric column used with --initiation-threshold to draw "
+            "vertical pre/post markers, e.g. damage_max or damage_mae."
+        ),
+    )
+    velocity_parser.add_argument(
+        "--initiation-threshold",
+        type=float,
+        default=None,
+        help="Threshold for --initiation-column. Both flags are required for markers.",
+    )
+    velocity_parser.set_defaults(handler=_handle_plot_latent_velocity)
     return parser
 
 
@@ -279,6 +473,60 @@ def _handle_clean_rollout(args: argparse.Namespace) -> None:
         )
 
 
+def _handle_extract_latents(args: argparse.Namespace) -> None:
+    result = extract_latents(
+        checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
+        effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
+        dataset_path=Path(args.dataset_path).expanduser().resolve(),
+        output_path=Path(args.output_path).expanduser().resolve(),
+        config_id=args.config_id,
+        num_rollout_steps=args.num_rollout_steps,
+        input_steps=args.input_steps,
+        device=args.device,
+        layout_path=(
+            Path(args.layout_path).expanduser().resolve()
+            if args.layout_path is not None
+            else None
+        ),
+        max_trajectories=args.max_trajectories,
+        custom_metrics=args.custom_metrics,
+        log=_log,
+    )
+    print("Latent extraction complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_inspect_latents(args: argparse.Namespace) -> None:
+    result = inspect_latents(
+        embedding_file=Path(args.embedding_file).expanduser().resolve(),
+    )
+    print("Latent embeddings file")
+    print(f"path: {result['path']}")
+    print(f"config_id: {result['config_id']}")
+    print(f"rows: {result['rows']}")
+    print(f"embedding_dim: {result['embedding_dim']}")
+    print("plottable_columns:")
+    for name in result["plottable_columns"]:
+        print(f"  - {name}")
+
+
+def _handle_add_latent_column(args: argparse.Namespace) -> None:
+    result = run_add_latent_column(
+        input_path=Path(args.input).expanduser().resolve(),
+        csv_path=Path(args.csv).expanduser().resolve(),
+        output_path=Path(args.output).expanduser().resolve(),
+        value_column=args.value_column,
+        output_column=args.output_column,
+        trajectory_column=args.trajectory_column,
+        timestep_column=args.timestep_column,
+        missing=args.missing,
+    )
+    print("Latent column added")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
 def _handle_render_rollout_video(args: argparse.Namespace) -> None:
     if args.ypred_path is None and args.dump_dir is None:
         raise ValueError("render-rollout-video requires --ypred-path or --dump-dir")
@@ -367,6 +615,52 @@ def _handle_plot_rollout_fields(args: argparse.Namespace) -> None:
         output_pdf=Path(args.output_pdf) if args.output_pdf else None,
     )
     print("Rollout field plotting complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_plot_latent_projection(args: argparse.Namespace) -> None:
+    result = run_plot_latent_projection(
+        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
+        output_dir=Path(args.output_dir).expanduser().resolve(),
+        physical_column=args.physical_column,
+        formats=args.formats,
+        include_umap=not args.no_umap,
+        random_state=args.random_state,
+    )
+    print("Latent projection plotting complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_probe_latent_decodability(args: argparse.Namespace) -> None:
+    result = run_probe_latent_decodability(
+        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
+        output_csv=(
+            Path(args.output_csv).expanduser().resolve()
+            if args.output_csv is not None
+            else None
+        ),
+        continuous_target=args.continuous_target,
+        initiation_column=args.initiation_column,
+        initiation_threshold=args.initiation_threshold,
+        test_fraction=args.test_fraction,
+        random_state=args.random_state,
+    )
+    print("Latent decodability probe complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_plot_latent_velocity(args: argparse.Namespace) -> None:
+    result = run_plot_latent_velocity(
+        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
+        output_path=Path(args.output).expanduser().resolve(),
+        max_trajectories=args.max_trajectories,
+        initiation_column=args.initiation_column,
+        initiation_threshold=args.initiation_threshold,
+    )
+    print("Latent velocity plotting complete")
     for key, value in result.items():
         print(f"{key}: {value}")
 

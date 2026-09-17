@@ -23,6 +23,11 @@ dependencies = [
 walrus-tusk = "walrus_tusk.cli.main:main"
 walrus-tusk-make-sweep = "walrus_tusk.cli.make_sweep:main"
 walrus-tusk-plot-rollout-fields = "walrus_tusk.cli.plot_rollout_fields:main"
+walrus-tusk-plot-latent-projection = "walrus_tusk.cli.plot_latent_projection:main"
+walrus-tusk-probe-latent-decodability = "walrus_tusk.cli.probe_latent_decodability:main"
+walrus-tusk-plot-latent-velocity = "walrus_tusk.cli.plot_latent_velocity:main"
+walrus-tusk-inspect-latents = "walrus_tusk.cli.inspect_latents:main"
+walrus-tusk-add-latent-column = "walrus_tusk.cli.add_latent_column:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

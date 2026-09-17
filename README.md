@@ -168,6 +168,178 @@ Export a trained checkpoint bundle for downstream inference:
 walrus-tusk export-model --checkpoint-path <path> --manifest-path <manifest.yaml> --output-dir saved_models/my_model
 ```
 
+
+### Latent extraction and analysis
+
+`walrus-tusk` can extract pooled processor latents from a saved checkpoint
+without retraining. The extractor hooks the final Walrus processor block,
+spatially mean-pools the processor output before decoding, and writes a single
+standalone `.npz` file per config. Downstream plotting and probing commands
+consume only that `.npz` file.
+
+Extract embeddings:
+
+```bash
+walrus-tusk extract-latents \
+  --checkpoint-path /path/to/run/checkpoints/step_<number> \
+  --effective-config-path /path/to/run/effective_config.yaml \
+  --dataset-path /path/to/valid_or_test_trajectories \
+  --output-path /path/to/latents/config_name.npz \
+  --config-id config_name \
+  --device cuda
+```
+
+The `.npz` contains `trajectory_id`, `timestep`, `embedding`, metadata, and
+cheap physical summaries for available fields such as `damage_max`,
+`damage_mean`, `density_mean`, or `g_c_mean`.
+
+You can compute custom per-timestep losses during extraction by passing a
+standalone Python callable. Save a file such as `custom_latent_metrics.py`:
+
+```python
+import numpy as np
+
+
+def damage_mse(*, predicted_fields, reference_fields, sample, steps, trajectory_path):
+    pred = predicted_fields["damage"].detach().cpu().numpy()[:, :steps]
+    ref = np.asarray(reference_fields["damage"], dtype=np.float32)[:, :steps]
+    err = pred - ref
+    mse = np.mean(err * err, axis=tuple(range(2, err.ndim)))[0]
+    return {"damage_mse_custom": mse}
+```
+
+Then include it in extraction:
+
+```bash
+walrus-tusk extract-latents \
+  --checkpoint-path /path/to/run/checkpoints/step_<number> \
+  --effective-config-path /path/to/run/effective_config.yaml \
+  --dataset-path /path/to/valid_or_test_trajectories \
+  --output-path /path/to/latents/config_name.npz \
+  --config-id config_name \
+  --custom-metric ./custom_latent_metrics.py:damage_mse
+```
+
+The callable receives keyword arguments `predicted_fields`, `reference_fields`,
+`sample`, `steps`, and `trajectory_path`. Return a mapping from column name to
+either a scalar or one value per extracted timestep. The returned columns can be
+used anywhere a physical column can be used.
+
+List available plottable/probe columns before choosing a color or target:
+
+```bash
+walrus-tusk inspect-latents /path/to/latents/config_name.npz
+```
+
+If you already computed a custom per-timestep loss outside `walrus-tusk`, merge
+it into the latent file before plotting. The CSV must contain columns that
+identify the latent row, usually `trajectory_id` and `timestep`, plus one
+numeric value column:
+
+```csv
+trajectory_id,timestep,my_custom_loss
+sample_0000000,2,0.012
+sample_0000000,3,0.019
+sample_0000001,2,0.008
+```
+
+Add that column to a copy of the embeddings file:
+
+```bash
+walrus-tusk add-latent-column \
+  --input /path/to/latents/config_name.npz \
+  --csv /path/to/custom_loss.csv \
+  --output /path/to/latents/config_name_with_loss.npz \
+  --value-column my_custom_loss \
+  --output-column my_custom_loss
+```
+
+Then color the latent projection by the custom loss:
+
+```bash
+walrus-tusk plot-latent-projection \
+  /path/to/latents/config_name_with_loss.npz \
+  --output-dir /path/to/latent_plots \
+  --physical-column my_custom_loss \
+  --format png
+```
+
+Project embeddings to 2D with PCA, and UMAP when `umap-learn` is installed:
+
+```bash
+walrus-tusk plot-latent-projection \
+  /path/to/latents/M_d.npz \
+  /path/to/latents/M_du.npz \
+  --output-dir /path/to/latent_plots \
+  --physical-column g_c_mean \
+  --format png
+```
+
+Fit simple trajectory-split probes from the raw embeddings to physical targets:
+
+```bash
+walrus-tusk probe-latent-decodability \
+  /path/to/latents/M_d.npz \
+  /path/to/latents/M_du.npz \
+  --output-csv /path/to/latent_probe.csv \
+  --continuous-target damage_max \
+  --initiation-column damage_max \
+  --initiation-threshold 0.95
+```
+
+The binary initiation probe is explicit: pass both `--initiation-column` and
+`--initiation-threshold`. If your project provides a domain-specific
+initiation-time definition, add that label as a column to the embeddings file
+or use the matching physical summary/threshold. Without those flags, the
+command reports only continuous-target R².
+
+Plot latent step-to-step velocity:
+
+```bash
+walrus-tusk plot-latent-velocity \
+  /path/to/latents/M_d.npz \
+  --output /path/to/latent_velocity.png \
+  --max-trajectories 4 \
+  --initiation-column damage_max \
+  --initiation-threshold 0.95
+```
+
+The bundled local demo can exercise the full workflow after running
+`examples/demo/main.sh`:
+
+```bash
+walrus-tusk extract-latents \
+  --checkpoint-path examples/demo/outputs/demo/checkpoints/step_10 \
+  --effective-config-path examples/demo/outputs/demo/effective_config.yaml \
+  --dataset-path tests/data/train \
+  --output-path examples/demo/outputs/demo/latents/demo_step10_full.npz \
+  --config-id demo_step10 \
+  --device cpu
+
+walrus-tusk plot-latent-projection \
+  examples/demo/outputs/demo/latents/demo_step10_full.npz \
+  --output-dir examples/demo/outputs/demo/latent_plots \
+  --physical-column g_c_mean \
+  --no-umap \
+  --format png
+
+walrus-tusk probe-latent-decodability \
+  examples/demo/outputs/demo/latents/demo_step10_full.npz \
+  --output-csv examples/demo/outputs/demo/latent_probe/demo_step10_probe.csv \
+  --continuous-target damage_max \
+  --initiation-column damage_max \
+  --initiation-threshold 0.95 \
+  --test-fraction 0.5
+
+walrus-tusk plot-latent-velocity \
+  examples/demo/outputs/demo/latents/demo_step10_full.npz \
+  --output examples/demo/outputs/demo/latent_velocity/demo_step10_velocity.png \
+  --max-trajectories 2 \
+  --initiation-column damage_max \
+  --initiation-threshold 0.95
+```
+
+
 ## Python workflow API
 
 The importable package name is `walrus_tusk` with an underscore. The public

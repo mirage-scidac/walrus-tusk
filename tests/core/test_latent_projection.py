@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from walrus_tusk.cli.plot_latent_projection import build_parser, run_plot_latent_projection
+from walrus_tusk.cli.inspect_latents import inspect_latents
+from walrus_tusk.core.latent_projection import plot_latent_projection
+
+
+def _write_embeddings(path: Path, *, config_id: str, offset: float = 0.0) -> None:
+    embedding = np.asarray(
+        [
+            [0.0 + offset, 0.0, 1.0],
+            [1.0 + offset, 0.5, 1.0],
+            [2.0 + offset, 0.0, 1.0],
+            [3.0 + offset, 0.5, 1.0],
+        ],
+        dtype=np.float32,
+    )
+    np.savez_compressed(
+        path,
+        embedding=embedding,
+        trajectory_id=np.asarray(["a", "a", "b", "b"]),
+        timestep=np.asarray([2, 3, 2, 3], dtype=np.int64),
+        g_c_mean=np.asarray([0.6, 0.6, 0.8, 0.8], dtype=np.float32),
+        metadata_json=np.asarray(json.dumps({"config_id": config_id})),
+    )
+
+
+def test_plot_latent_projection_renders_pca_colorings(tmp_path: Path) -> None:
+    first = tmp_path / "first.npz"
+    second = tmp_path / "second.npz"
+    _write_embeddings(first, config_id="M_d")
+    _write_embeddings(second, config_id="M_du", offset=1.0)
+
+    result = plot_latent_projection(
+        embedding_files=[first, second],
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+    )
+
+    assert result["config_ids"] == ["M_d", "M_du"]
+    assert result["physical_column"] == "g_c_mean"
+    output_paths = [Path(path) for path in result["output_paths"]]
+    assert {path.name for path in output_paths} == {
+        "latent_pca_trajectory.png",
+        "latent_pca_timestep.png",
+        "latent_pca_g_c_mean.png",
+    }
+    for path in output_paths:
+        assert path.exists()
+        assert path.read_bytes().startswith(b"\x89PNG")
+
+
+def test_plot_latent_projection_cli_runner_accepts_physical_column(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_embeddings(embeddings, config_id="demo")
+
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            str(embeddings),
+            "--output-dir",
+            str(tmp_path / "plots"),
+            "--physical-column",
+            "g_c_mean",
+            "--no-umap",
+        ]
+    )
+
+    assert args.physical_column == "g_c_mean"
+    result = run_plot_latent_projection(
+        embedding_files=[Path(path) for path in args.embedding_files],
+        output_dir=Path(args.output_dir),
+        physical_column=args.physical_column,
+        include_umap=not args.no_umap,
+    )
+
+    assert result["physical_column"] == "g_c_mean"
+    assert len(result["output_paths"]) == 3
+
+
+def test_inspect_latents_lists_plottable_columns(tmp_path: Path) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_embeddings(embeddings, config_id="demo")
+
+    result = inspect_latents(embedding_file=embeddings)
+
+    assert result["config_id"] == "demo"
+    assert result["rows"] == 4
+    assert result["embedding_dim"] == 3
+    assert "g_c_mean" in result["plottable_columns"]

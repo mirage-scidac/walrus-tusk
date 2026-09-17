@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from omegaconf import OmegaConf
+import pytest
+import torch
+from torch import nn
+
+from walrus_tusk.core.latent_extraction import extract_latents
+
+
+class DummyProcessorBlock(nn.Module):
+    def forward(self, x, bcs=None, return_att=False):
+        latent = torch.zeros(
+            x.shape[0],
+            x.shape[1],
+            3,
+            *x.shape[3:],
+            dtype=x.dtype,
+            device=x.device,
+        )
+        latent[:, :, 0] = 1.0
+        latent[:, :, 1] = 2.0
+        latent[:, :, 2] = 3.0
+        return latent, []
+
+
+class DummyLatentModel(nn.Module):
+    causal_in_time = False
+
+    def __init__(self, n_states: int) -> None:
+        super().__init__()
+        self.n_states = n_states
+        self.weight = nn.Parameter(torch.ones(()))
+        self.blocks = nn.ModuleList([DummyProcessorBlock()])
+
+    def forward(self, x, field_indices, boundary_conditions, metadata=None):
+        latent, _ = self.blocks[0](x, boundary_conditions)
+        return torch.zeros_like(x[-1:, :, :1]) * self.weight + latent[-1:, :, :1] * 0.0
+
+
+def _write_checkpoint_and_config(tmp_path: Path) -> tuple[Path, Path]:
+    checkpoint_dir = tmp_path / "checkpoints" / "last"
+    checkpoint_dir.mkdir(parents=True)
+    model = DummyLatentModel(n_states=2)
+    torch.save({"epoch": 1}, checkpoint_dir / "metadata.pt")
+    torch.save({"app": {"model": model.state_dict()}}, checkpoint_dir / "full_checkpoint.pt")
+
+    effective_config = tmp_path / "effective_config.yaml"
+    cfg = {
+        "model": {"_target_": f"{__name__}.DummyLatentModel"},
+        "trainer": {
+            "revin": {
+                "_target_": "walrus.trainer.normalization_strat.SamplewiseRevNormalization",
+                "_partial_": True,
+            },
+            "prediction_type": "full",
+            "max_rollout_steps": 2,
+        },
+        "data": {
+            "wandb_data_name": "unit_dataset",
+            "field_index_map_override": {"damage": 0, "density": 1},
+            "variable_field_names": ["damage"],
+            "constant_field_names": ["density"],
+            "module_parameters": {"n_steps_input": 2},
+        },
+        "walrus_tusk": {
+            "variable_field_names": ["damage"],
+            "constant_field_names": ["density"],
+        },
+    }
+    OmegaConf.save(OmegaConf.create(cfg), effective_config)
+    return checkpoint_dir, effective_config
+
+
+def _write_hdf5(path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    damage = np.arange(1 * 5 * 3 * 4, dtype=np.float32).reshape(1, 5, 3, 4)
+    density = np.full((1, 3, 4), 0.5, dtype=np.float32)
+    with h5py.File(path, "w") as handle:
+        handle.create_dataset("sample_ids", data=np.asarray([b"sample-a"]))
+        fields = handle.create_group("fields")
+        fields.create_dataset("damage", data=damage)
+        constants = handle.create_group("constants")
+        constants.create_dataset("density", data=density)
+
+
+def test_extract_latents_saves_pooled_processor_embeddings(tmp_path: Path) -> None:
+    checkpoint_dir, effective_config = _write_checkpoint_and_config(tmp_path)
+    data_path = tmp_path / "samples.h5"
+    output_path = tmp_path / "latents.npz"
+    custom_metric = tmp_path / "custom_metrics.py"
+    custom_metric.write_text(
+        """
+import numpy as np
+
+
+def squared_damage_error(*, predicted_fields, reference_fields, sample, steps, trajectory_path):
+    pred = predicted_fields["damage"].detach().cpu().numpy()[:, :steps]
+    ref = np.asarray(reference_fields["damage"], dtype=np.float32)[:, :steps]
+    err = pred - ref
+    return {"damage_mse_custom": np.mean(err * err, axis=tuple(range(2, err.ndim)))[0]}
+""".lstrip(),
+        encoding="utf-8",
+    )
+    _write_hdf5(data_path)
+
+    result = extract_latents(
+        checkpoint_path=checkpoint_dir,
+        effective_config_path=effective_config,
+        dataset_path=data_path,
+        output_path=output_path,
+        config_id="unit_config",
+        num_rollout_steps=2,
+        device="cpu",
+        custom_metrics=[f"{custom_metric}:squared_damage_error"],
+    )
+
+    assert result["output_path"] == str(output_path.resolve())
+    assert result["num_rows"] == 2
+    assert result["embedding_dim"] == 3
+    with np.load(output_path) as payload:
+        np.testing.assert_allclose(
+            payload["embedding"],
+            np.asarray([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]], dtype=np.float32),
+        )
+        assert payload["trajectory_id"].tolist() == ["sample-a", "sample-a"]
+        assert payload["timestep"].tolist() == [2, 3]
+        np.testing.assert_allclose(payload["density_mean"], [0.5, 0.5])
+        np.testing.assert_allclose(payload["damage_max"], [35.0, 47.0])
+        np.testing.assert_allclose(payload["damage_mae"], [29.5, 41.5])
+        np.testing.assert_allclose(payload["damage_mse_custom"], [882.1667, 1734.1666], rtol=1e-5)
+        assert "unit_config" in str(payload["metadata_json"])

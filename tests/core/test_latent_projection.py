@@ -7,7 +7,11 @@ import numpy as np
 
 from walrus_tusk.cli.plot_latent_projection import build_parser, run_plot_latent_projection
 from walrus_tusk.cli.inspect_latents import inspect_latents
-from walrus_tusk.core.latent_projection import plot_latent_projection
+from walrus_tusk.core.latent_projection import (
+    _embedding_kind_marker,
+    _embedding_kind_label,
+    plot_latent_projection,
+)
 
 
 def _write_embeddings(path: Path, *, config_id: str, offset: float = 0.0) -> None:
@@ -104,6 +108,13 @@ def test_plot_latent_projection_renders_embedding_kind_coloring(
         "latent_pca_embedding_kind.png",
         "latent_pca_paired_latent_l2.png",
     }
+
+
+def test_embedding_kind_marker_and_label_mapping() -> None:
+    assert _embedding_kind_marker("autoregressive") == "o"
+    assert _embedding_kind_marker("teacher_forced") == "^"
+    assert _embedding_kind_marker("custom_kind") == "s"
+    assert _embedding_kind_label("teacher_forced") == "teacher forced"
 
 
 def test_plot_latent_projection_can_filter_to_autoregressive_rows(

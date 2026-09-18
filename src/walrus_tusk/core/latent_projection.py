@@ -19,6 +19,10 @@ DEFAULT_PHYSICAL_COLUMNS = (
     "damage_mean",
 )
 PAIRED_LATENT_DISTANCE_COLUMN = "paired_latent_l2"
+EMBEDDING_KIND_MARKERS = {
+    "autoregressive": "o",
+    "teacher_forced": "^",
+}
 
 
 @dataclass(frozen=True)
@@ -276,6 +280,28 @@ def _numeric_range(values_by_config: list[np.ndarray]) -> tuple[float, float]:
     return vmin, vmax
 
 
+def _embedding_kind_marker(kind: str) -> str:
+    return EMBEDDING_KIND_MARKERS.get(str(kind), "s")
+
+
+def _embedding_kind_label(kind: str) -> str:
+    return str(kind).replace("_", " ")
+
+
+def _has_mixed_embedding_kinds(tables: list[LatentEmbeddingTable]) -> bool:
+    return any(len(set(table.embedding_kind.tolist())) > 1 for table in tables)
+
+
+def _embedding_kinds_present(tables: list[LatentEmbeddingTable]) -> list[str]:
+    present = set()
+    for table in tables:
+        present.update(str(kind) for kind in table.embedding_kind.tolist())
+    preferred = ["autoregressive", "teacher_forced"]
+    ordered = [kind for kind in preferred if kind in present]
+    ordered.extend(sorted(present.difference(preferred)))
+    return ordered
+
+
 def _plot_projection_grid(
     *,
     tables: list[LatentEmbeddingTable],
@@ -294,6 +320,8 @@ def _plot_projection_grid(
 
     if color_mode == "physical" and physical_column is None:
         raise ValueError("physical_column is required for physical color mode.")
+    show_kind_legend = _has_mixed_embedding_kinds(tables)
+    kind_legend_values = _embedding_kinds_present(tables)
 
     fig, axes = plt.subplots(
         nrows=1,
@@ -329,42 +357,101 @@ def _plot_projection_grid(
             )
             unique_ids = {value: idx for idx, value in enumerate(sorted(set(labels_source)))}
             colors = np.asarray([unique_ids[value] for value in labels_source])
-            scatter = axis.scatter(
-                projection[:, 0],
-                projection[:, 1],
-                c=colors,
-                cmap="tab20",
-                s=22,
-                alpha=0.85,
-                linewidths=0.0,
-            )
+            norm = plt.Normalize(vmin=0, vmax=max(len(unique_ids) - 1, 1))
+            scatter = None
+            for kind in sorted(set(table.embedding_kind.tolist())):
+                mask = table.embedding_kind == kind
+                scatter = axis.scatter(
+                    projection[mask, 0],
+                    projection[mask, 1],
+                    c=colors[mask],
+                    cmap="tab20",
+                    norm=norm,
+                    marker=_embedding_kind_marker(kind),
+                    s=24,
+                    alpha=0.85,
+                    linewidths=0.0,
+                )
+            assert scatter is not None
             handles = []
             labels = []
             for value, color_index in unique_ids.items():
                 handles.append(
-                    axis.scatter([], [], c=[scatter.cmap(scatter.norm(color_index))], s=22)
+                    axis.scatter(
+                        [],
+                        [],
+                        c=[scatter.cmap(scatter.norm(color_index))],
+                        marker=(
+                            _embedding_kind_marker(str(value))
+                            if color_mode == "embedding_kind"
+                            else "o"
+                        ),
+                        s=24,
+                    )
                 )
-                labels.append(value)
+                labels.append(
+                    _embedding_kind_label(str(value))
+                    if color_mode == "embedding_kind"
+                    else value
+                )
             if len(handles) <= 12:
-                axis.legend(handles, labels, fontsize=7, loc="best", frameon=False)
+                color_legend = axis.legend(
+                    handles,
+                    labels,
+                    fontsize=7,
+                    loc="best",
+                    frameon=False,
+                )
+                if show_kind_legend and color_mode != "embedding_kind":
+                    axis.add_artist(color_legend)
         else:
             values = (
                 np.asarray(table.timestep, dtype=np.float32)
                 if color_mode == "timestep"
                 else np.asarray(table.columns[str(physical_column)], dtype=np.float32)
             )
-            scatter = axis.scatter(
-                projection[:, 0],
-                projection[:, 1],
-                c=values,
-                cmap="viridis",
-                vmin=vmin,
-                vmax=vmax,
-                s=22,
-                alpha=0.85,
-                linewidths=0.0,
-            )
+            scatter = None
+            for kind in sorted(set(table.embedding_kind.tolist())):
+                mask = table.embedding_kind == kind
+                scatter = axis.scatter(
+                    projection[mask, 0],
+                    projection[mask, 1],
+                    c=values[mask],
+                    cmap="viridis",
+                    vmin=vmin,
+                    vmax=vmax,
+                    marker=_embedding_kind_marker(kind),
+                    s=24,
+                    alpha=0.85,
+                    linewidths=0.0,
+                )
+            assert scatter is not None
             colorbar = scatter
+        if show_kind_legend and color_mode != "embedding_kind":
+            kind_handles = [
+                axis.scatter(
+                    [],
+                    [],
+                    c="0.25",
+                    marker=_embedding_kind_marker(kind),
+                    s=24,
+                    linewidths=0.0,
+                )
+                for kind in kind_legend_values
+            ]
+            kind_labels = [
+                _embedding_kind_label(kind)
+                for kind in kind_legend_values
+            ]
+            axis.legend(
+                kind_handles,
+                kind_labels,
+                title="Embedding kind",
+                fontsize=7,
+                title_fontsize=7,
+                loc="upper right",
+                frameon=False,
+            )
         axis.set_title(table.config_id)
         axis.set_xlabel(f"{projection_name} 1")
         axis.set_ylabel(f"{projection_name} 2")

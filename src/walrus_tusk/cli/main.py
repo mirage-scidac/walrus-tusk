@@ -156,14 +156,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     latents_parser.add_argument(
-        "--include-teacher-forced",
-        "--include_teacher_forced",
-        dest="include_teacher_forced",
+        "--exclude-teacher-forced",
+        "--exclude_teacher_forced",
+        dest="exclude_teacher_forced",
         action="store_true",
         help=(
-            "Also extract one-step embeddings from ground-truth context windows. "
-            "This adds teacher_forced rows plus paired_latent_l2 and "
-            "latent_l2_to_teacher distance columns."
+            "Skip one-step embeddings from ground-truth context windows. "
+            "By default extraction includes teacher_forced rows plus "
+            "paired_latent_l2 and latent_l2_to_teacher distance columns."
         ),
     )
     latents_parser.set_defaults(handler=_handle_extract_latents)
@@ -258,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="formats",
         action="append",
         default=None,
-        help="Output format, e.g. png or pdf. Can be repeated. Defaults to png.",
+        help="Output format, e.g. pdf or png. Can be repeated. Defaults to pdf.",
     )
     latent_plot_parser.add_argument(
         "--no-umap",
@@ -274,10 +274,11 @@ def build_parser() -> argparse.ArgumentParser:
     latent_plot_parser.add_argument(
         "--embedding-kind",
         choices=["all", "autoregressive", "teacher_forced"],
-        default="all",
+        default="autoregressive",
         help=(
-            "Rows to plot from files that contain teacher-forced embeddings. "
-            "Default all plots both autoregressive and teacher_forced rows."
+            "Rows to plot in trajectory, timestep, and physical-color plots. "
+            "Default autoregressive plots rollout-context rows. The separate "
+            "embedding-kind plot still shows both row types when present."
         ),
     )
     latent_plot_parser.add_argument(
@@ -520,7 +521,7 @@ def _handle_extract_latents(args: argparse.Namespace) -> None:
         ),
         max_trajectories=args.max_trajectories,
         custom_metrics=args.custom_metrics,
-        include_teacher_forced=args.include_teacher_forced,
+        include_teacher_forced=not args.exclude_teacher_forced,
         log=_log,
     )
     print("Latent extraction complete")

@@ -78,13 +78,13 @@ def test_plot_latent_projection_renders_pca_colorings(tmp_path: Path) -> None:
     assert result["physical_column"] == "g_c_mean"
     output_paths = [Path(path) for path in result["output_paths"]]
     assert {path.name for path in output_paths} == {
-        "latent_pca_trajectory.png",
-        "latent_pca_timestep.png",
-        "latent_pca_g_c_mean.png",
+        "latent_pca_trajectory.pdf",
+        "latent_pca_timestep.pdf",
+        "latent_pca_g_c_mean.pdf",
     }
     for path in output_paths:
         assert path.exists()
-        assert path.read_bytes().startswith(b"\x89PNG")
+        assert path.read_bytes().startswith(b"%PDF")
 
 
 def test_plot_latent_projection_renders_embedding_kind_coloring(
@@ -100,13 +100,14 @@ def test_plot_latent_projection_renders_embedding_kind_coloring(
     )
 
     output_names = {Path(path).name for path in result["output_paths"]}
+    assert result["embedding_kind"] == "autoregressive"
     assert result["physical_columns"] == ["paired_latent_l2"]
     assert result["resolved_projection_fit_kinds"] == ["teacher_forced"]
     assert output_names == {
-        "latent_pca_trajectory.png",
-        "latent_pca_timestep.png",
-        "latent_pca_embedding_kind.png",
-        "latent_pca_paired_latent_l2.png",
+        "latent_pca_trajectory.pdf",
+        "latent_pca_timestep.pdf",
+        "latent_pca_embedding_kind.pdf",
+        "latent_pca_paired_latent_l2.pdf",
     }
 
 
@@ -133,11 +134,11 @@ def test_plot_latent_projection_can_filter_to_autoregressive_rows(
 
     output_names = {Path(path).name for path in result["output_paths"]}
     assert result["embedding_kind"] == "autoregressive"
-    assert result["resolved_projection_fit_kinds"] == ["all"]
+    assert result["resolved_projection_fit_kinds"] == ["teacher_forced"]
     assert output_names == {
-        "latent_pca_trajectory.png",
-        "latent_pca_timestep.png",
-        "latent_pca_paired_latent_l2.png",
+        "latent_pca_trajectory.pdf",
+        "latent_pca_timestep.pdf",
+        "latent_pca_paired_latent_l2.pdf",
     }
 
 

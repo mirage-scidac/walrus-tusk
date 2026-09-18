@@ -105,15 +105,9 @@ def _filter_embedding_kind(
     table: LatentEmbeddingTable,
     embedding_kind: str | None,
 ) -> LatentEmbeddingTable:
-    if embedding_kind is None or embedding_kind == "all":
+    mask = _mask_for_embedding_kind(table, embedding_kind)
+    if np.all(mask):
         return table
-    mask = table.embedding_kind == embedding_kind
-    if not np.any(mask):
-        available = sorted(set(table.embedding_kind.tolist()))
-        raise ValueError(
-            f"Embedding kind {embedding_kind!r} is not present in {table.path}. "
-            f"Available kinds: {available}"
-        )
     return LatentEmbeddingTable(
         path=table.path,
         config_id=table.config_id,
@@ -127,6 +121,22 @@ def _filter_embedding_kind(
         },
         metadata=table.metadata,
     )
+
+
+def _mask_for_embedding_kind(
+    table: LatentEmbeddingTable,
+    embedding_kind: str | None,
+) -> np.ndarray:
+    if embedding_kind is None or embedding_kind == "all":
+        return np.ones(table.embedding.shape[0], dtype=bool)
+    mask = table.embedding_kind == embedding_kind
+    if not np.any(mask):
+        available = sorted(set(table.embedding_kind.tolist()))
+        raise ValueError(
+            f"Embedding kind {embedding_kind!r} is not present in {table.path}. "
+            f"Available kinds: {available}"
+        )
+    return mask
 
 
 def _fit_mask_for_kind(
@@ -320,7 +330,7 @@ def _plot_projection_grid(
 
     if color_mode == "physical" and physical_column is None:
         raise ValueError("physical_column is required for physical color mode.")
-    show_kind_legend = _has_mixed_embedding_kinds(tables)
+    show_kind_legend = _has_mixed_embedding_kinds(tables) or color_mode == "embedding_kind"
     kind_legend_values = _embedding_kinds_present(tables)
 
     fig, axes = plt.subplots(
@@ -355,7 +365,12 @@ def _plot_projection_grid(
                 if color_mode == "trajectory"
                 else table.embedding_kind
             )
-            unique_ids = {value: idx for idx, value in enumerate(sorted(set(labels_source)))}
+            unique_values = (
+                kind_legend_values
+                if color_mode == "embedding_kind"
+                else sorted(set(labels_source))
+            )
+            unique_ids = {value: idx for idx, value in enumerate(unique_values)}
             colors = np.asarray([unique_ids[value] for value in labels_source])
             norm = plt.Normalize(vmin=0, vmax=max(len(unique_ids) - 1, 1))
             scatter = None
@@ -394,7 +409,7 @@ def _plot_projection_grid(
                     if color_mode == "embedding_kind"
                     else value
                 )
-            if len(handles) <= 12:
+            if len(handles) <= 12 and color_mode != "embedding_kind":
                 color_legend = axis.legend(
                     handles,
                     labels,
@@ -427,31 +442,6 @@ def _plot_projection_grid(
                 )
             assert scatter is not None
             colorbar = scatter
-        if show_kind_legend and color_mode != "embedding_kind":
-            kind_handles = [
-                axis.scatter(
-                    [],
-                    [],
-                    c="0.25",
-                    marker=_embedding_kind_marker(kind),
-                    s=24,
-                    linewidths=0.0,
-                )
-                for kind in kind_legend_values
-            ]
-            kind_labels = [
-                _embedding_kind_label(kind)
-                for kind in kind_legend_values
-            ]
-            axis.legend(
-                kind_handles,
-                kind_labels,
-                title="Embedding kind",
-                fontsize=7,
-                title_fontsize=7,
-                loc="upper right",
-                frameon=False,
-            )
         axis.set_title(table.config_id)
         axis.set_xlabel(f"{projection_name} 1")
         axis.set_ylabel(f"{projection_name} 2")
@@ -460,9 +450,45 @@ def _plot_projection_grid(
     if colorbar is not None:
         label = "timestep" if color_mode == "timestep" else str(physical_column)
         fig.colorbar(colorbar, ax=axes_row.tolist(), shrink=0.85, label=label)
+    if show_kind_legend:
+        kind_norm = plt.Normalize(vmin=0, vmax=max(len(kind_legend_values) - 1, 1))
+        kind_cmap = plt.get_cmap("tab20")
+        kind_handles = [
+            plt.Line2D(
+                [0],
+                [0],
+                marker=_embedding_kind_marker(kind),
+                color="none",
+                markerfacecolor=(
+                    kind_cmap(kind_norm(index))
+                    if color_mode == "embedding_kind"
+                    else "0.25"
+                ),
+                markeredgecolor=(
+                    kind_cmap(kind_norm(index))
+                    if color_mode == "embedding_kind"
+                    else "0.25"
+                ),
+                linestyle="None",
+                markersize=6,
+            )
+            for index, kind in enumerate(kind_legend_values)
+        ]
+        kind_labels = [_embedding_kind_label(kind) for kind in kind_legend_values]
+        fig.legend(
+            kind_handles,
+            kind_labels,
+            title="Embedding kind",
+            fontsize=8,
+            title_fontsize=8,
+            loc="lower center",
+            bbox_to_anchor=(0.5, -0.02),
+            ncol=max(1, len(kind_handles)),
+            frameon=False,
+        )
     fig.suptitle(f"{projection_name.upper()} latent projection colored by {color_mode}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path)
+    fig.savefig(output_path, bbox_inches="tight")
     plt.close(fig)
     return output_path
 
@@ -472,35 +498,40 @@ def plot_latent_projection(
     embedding_files: Iterable[str | Path],
     output_dir: str | Path,
     physical_column: str | None = None,
-    formats: Iterable[str] = ("png",),
+    formats: Iterable[str] = ("pdf",),
     include_umap: bool = True,
     random_state: int = 0,
-    embedding_kind: str | None = None,
+    embedding_kind: str | None = "autoregressive",
     projection_fit_kind: str = "auto",
 ) -> dict[str, Any]:
-    tables = [
-        _filter_embedding_kind(load_latent_embedding(path), embedding_kind)
-        for path in embedding_files
-    ]
-    if not tables:
+    all_tables = [load_latent_embedding(path) for path in embedding_files]
+    if not all_tables:
         raise ValueError("At least one embeddings file is required.")
+    plotted_tables = [
+        _filter_embedding_kind(table, embedding_kind)
+        for table in all_tables
+    ]
+    plotted_masks = [
+        _mask_for_embedding_kind(table, embedding_kind)
+        for table in all_tables
+    ]
     output_root = Path(output_dir).expanduser().resolve()
     normalized_formats = tuple(sorted({str(fmt).lower().lstrip(".") for fmt in formats}))
     if not normalized_formats:
         raise ValueError("At least one output format is required.")
-    physical_columns = _physical_columns_to_plot(tables, physical_column)
+    physical_columns = _physical_columns_to_plot(plotted_tables, physical_column)
     fit_masks = [
         _fit_mask_for_kind(table, projection_fit_kind)
-        for table in tables
+        for table in all_tables
     ]
     resolved_fit_kinds = [
         _resolved_projection_fit_kind(table, projection_fit_kind)
-        for table in tables
+        for table in all_tables
     ]
 
     pca_projections = [
         _pca_2d(table.embedding, fit_mask=fit_mask)
-        for table, fit_mask in zip(tables, fit_masks)
+        for table, fit_mask in zip(all_tables, fit_masks)
     ]
     projection_sets: list[tuple[str, list[np.ndarray]]] = [("pca", pca_projections)]
     umap_status = "not_requested"
@@ -511,7 +542,7 @@ def plot_latent_projection(
                 random_state=random_state,
                 fit_mask=fit_mask,
             )
-            for table, fit_mask in zip(tables, fit_masks)
+            for table, fit_mask in zip(all_tables, fit_masks)
         ]
         if all(projection is not None for projection in umap_projections):
             projection_sets.append(("umap", [projection for projection in umap_projections if projection is not None]))
@@ -520,8 +551,10 @@ def plot_latent_projection(
             umap_status = "skipped_missing_dependency_or_too_few_points"
 
     color_modes = ["trajectory", "timestep"]
-    if any(len(set(table.embedding_kind.tolist())) > 1 for table in tables):
-        color_modes.append("embedding_kind")
+    render_embedding_kind_plot = any(
+        len(set(table.embedding_kind.tolist())) > 1
+        for table in all_tables
+    )
 
     outputs: list[str] = []
     for projection_name, projections in projection_sets:
@@ -529,9 +562,24 @@ def plot_latent_projection(
             for fmt in normalized_formats:
                 path = output_root / f"latent_{projection_name}_{color_mode}.{fmt}"
                 rendered = _plot_projection_grid(
-                    tables=tables,
-                    projections=projections,
+                    tables=plotted_tables,
+                    projections=[
+                        projection[mask]
+                        for projection, mask in zip(projections, plotted_masks)
+                    ],
                     color_mode=color_mode,
+                    output_path=path,
+                    projection_name=projection_name,
+                    physical_column=None,
+                )
+                outputs.append(str(rendered))
+        if render_embedding_kind_plot:
+            for fmt in normalized_formats:
+                path = output_root / f"latent_{projection_name}_embedding_kind.{fmt}"
+                rendered = _plot_projection_grid(
+                    tables=all_tables,
+                    projections=projections,
+                    color_mode="embedding_kind",
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=None,
@@ -541,8 +589,11 @@ def plot_latent_projection(
             for fmt in normalized_formats:
                 path = output_root / f"latent_{projection_name}_{physical_column_name}.{fmt}"
                 rendered = _plot_projection_grid(
-                    tables=tables,
-                    projections=projections,
+                    tables=plotted_tables,
+                    projections=[
+                        projection[mask]
+                        for projection, mask in zip(projections, plotted_masks)
+                    ],
                     color_mode="physical",
                     output_path=path,
                     projection_name=projection_name,
@@ -553,7 +604,7 @@ def plot_latent_projection(
     return {
         "output_dir": str(output_root),
         "output_paths": outputs,
-        "config_ids": [table.config_id for table in tables],
+        "config_ids": [table.config_id for table in all_tables],
         "physical_column": physical_columns[0] if physical_columns else None,
         "physical_columns": physical_columns,
         "umap_status": umap_status,

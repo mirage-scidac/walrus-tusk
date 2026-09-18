@@ -448,7 +448,7 @@ def extract_latents(
     layout_path: str | Path | None = None,
     max_trajectories: int | None = None,
     custom_metrics: Iterable[str] | None = None,
-    include_teacher_forced: bool = False,
+    include_teacher_forced: bool = True,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Extract spatial-mean pooled processor latents for validation trajectories."""

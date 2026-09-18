@@ -72,7 +72,6 @@ def test_unified_cli_extract_latents_dispatches(monkeypatch) -> None:
             "3",
             "--custom-metric",
             "metrics.py:custom_loss",
-            "--include-teacher-forced",
             "--device",
             "cpu",
         ]
@@ -90,6 +89,36 @@ def test_unified_cli_extract_latents_dispatches(monkeypatch) -> None:
     assert calls["custom_metrics"] == ["metrics.py:custom_loss"]
     assert calls["include_teacher_forced"] is True
     assert calls["device"] == "cpu"
+
+
+def test_unified_cli_extract_latents_can_exclude_teacher_forced(monkeypatch) -> None:
+    calls = {}
+
+    def fake_extract_latents(**kwargs):
+        calls.update(kwargs)
+        return {"output_path": "latents.npz"}
+
+    monkeypatch.setattr(cli_main, "extract_latents", fake_extract_latents)
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "extract-latents",
+            "--checkpoint-path",
+            "checkpoints/last",
+            "--effective-config-path",
+            "effective_config.yaml",
+            "--dataset-path",
+            "dataset",
+            "--output-path",
+            "latents.npz",
+            "--exclude-teacher-forced",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["include_teacher_forced"] is False
 
 
 def test_unified_cli_inspect_latents_dispatches(monkeypatch) -> None:

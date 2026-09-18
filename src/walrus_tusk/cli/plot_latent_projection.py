@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="formats",
         action="append",
         default=None,
-        help="Output format, e.g. png or pdf. Can be repeated. Defaults to png.",
+        help="Output format, e.g. pdf or png. Can be repeated. Defaults to pdf.",
     )
     parser.add_argument(
         "--no-umap",
@@ -40,10 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--embedding-kind",
         choices=["all", "autoregressive", "teacher_forced"],
-        default="all",
+        default="autoregressive",
         help=(
-            "Rows to plot from files that contain teacher-forced embeddings. "
-            "Default all plots both autoregressive and teacher_forced rows."
+            "Rows to plot in trajectory, timestep, and physical-color plots. "
+            "Default autoregressive plots rollout-context rows. The separate "
+            "embedding-kind plot still shows both row types when present."
         ),
     )
     parser.add_argument(
@@ -67,14 +68,14 @@ def run_plot_latent_projection(
     formats: list[str] | None = None,
     include_umap: bool = True,
     random_state: int = 0,
-    embedding_kind: str = "all",
+    embedding_kind: str = "autoregressive",
     projection_fit_kind: str = "auto",
 ) -> dict[str, object]:
     return plot_latent_projection(
         embedding_files=embedding_files,
         output_dir=output_dir,
         physical_column=physical_column,
-        formats=formats or ["png"],
+        formats=formats or ["pdf"],
         include_umap=include_umap,
         random_state=random_state,
         embedding_kind=embedding_kind,

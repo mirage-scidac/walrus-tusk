@@ -233,8 +233,8 @@ The `.npz` contains `trajectory_id`, `timestep`, `embedding`, metadata, and
 cheap physical summaries for available fields such as `damage_max`,
 `damage_mean`, `density_mean`, or `g_c_mean`.
 
-To compare the rollout latent state with the latent state induced by ground
-truth context, add teacher-forced extraction:
+By default, latent extraction also records the latent state induced by ground
+truth context:
 
 ```bash
 walrus-tusk extract-latents \
@@ -243,7 +243,6 @@ walrus-tusk extract-latents \
   --dataset-path /path/to/valid_or_test_trajectories \
   --output-path /path/to/latents/config_name_teacher_forced.npz \
   --config-id config_name \
-  --include-teacher-forced \
   --device cuda
 ```
 
@@ -257,29 +256,32 @@ gets quantitative distance columns:
 - `latent_l2_to_teacher`: the same distance for autoregressive rows and `0` for
   teacher-forced rows.
 
+To skip the teacher-forced pass and write rollout-context rows only, pass
+`--exclude-teacher-forced`.
+
 Plot the visual comparison and color by the latent-space distance:
 
 ```bash
 walrus-tusk plot-latent-projection \
   /path/to/latents/config_name_teacher_forced.npz \
   --output-dir /path/to/latent_plots \
-  --format png
+  --format pdf
 ```
 
 When both embedding kinds are present, projection plotting also writes
-`latent_pca_embedding_kind.png` and, if UMAP is enabled,
-`latent_umap_embedding_kind.png`. Those figures show where rollout-context
+`latent_pca_embedding_kind.pdf` and, if UMAP is enabled,
+`latent_umap_embedding_kind.pdf`. Those figures show where rollout-context
 latents and ground-truth-context latents land in the same projected space. It
-also writes `latent_pca_paired_latent_l2.png` and, if UMAP is enabled,
-`latent_umap_paired_latent_l2.png`.
+also writes `latent_pca_paired_latent_l2.pdf` and, if UMAP is enabled,
+`latent_umap_paired_latent_l2.pdf`.
 
 Two plotting options control paired latent files:
 
-- `--embedding-kind` controls which rows are plotted. The default is `all`, so
-  files produced with `--include-teacher-forced` show both `autoregressive` and
-  `teacher_forced` points. Use `--embedding-kind teacher_forced` to plot only
-  ground-truth-context points, or `--embedding-kind autoregressive` to plot only
-  rollout-context points.
+- `--embedding-kind` controls which rows are plotted in trajectory, timestep,
+  and physical-color plots. The default is `autoregressive`, so those plots show
+  rollout-context points. Use `--embedding-kind teacher_forced` to plot only
+  ground-truth-context points, or `--embedding-kind all` to plot both row types
+  in those plots.
 - `--projection-fit-kind` controls which rows are used to fit the PCA/UMAP
   coordinate system. The selected/plotted rows from `--embedding-kind` are then
   transformed into that fitted coordinate system. The default is `auto`, which
@@ -288,8 +290,11 @@ Two plotting options control paired latent files:
 
 In other words, `--embedding-kind` is a row filter for what appears in the
 figure, while `--projection-fit-kind` defines the 2D map those rows are placed
-into. To reproduce an older rollout-only projection from a teacher-forced file,
-filter to autoregressive rows and fit on those rows:
+into. The `latent_*_embedding_kind.pdf` comparison plot is the exception: when
+both row types are present, it always shows both `autoregressive` and
+`teacher_forced` rows so their markers can be compared directly. To reproduce
+an older rollout-only projection from a teacher-forced file, filter to
+autoregressive rows and fit on those rows:
 
 ```bash
 walrus-tusk plot-latent-projection \
@@ -298,7 +303,7 @@ walrus-tusk plot-latent-projection \
   --embedding-kind autoregressive \
   --projection-fit-kind autoregressive \
   --random-state 0 \
-  --format png
+  --format pdf
 ```
 
 To intentionally fit PCA/UMAP on all rows together, pass
@@ -372,7 +377,7 @@ walrus-tusk plot-latent-projection \
   /path/to/latents/config_name_with_loss.npz \
   --output-dir /path/to/latent_plots \
   --physical-column my_custom_loss \
-  --format png
+  --format pdf
 ```
 
 Project embeddings to 2D with PCA, and UMAP when `umap-learn` is installed:
@@ -383,7 +388,7 @@ walrus-tusk plot-latent-projection \
   /path/to/latents/M_du.npz \
   --output-dir /path/to/latent_plots \
   --physical-column g_c_mean \
-  --format png
+  --format pdf
 ```
 
 Fit simple trajectory-split probes from the raw embeddings to physical targets:
@@ -432,7 +437,7 @@ walrus-tusk plot-latent-projection \
   --output-dir examples/demo/outputs/demo/latent_plots \
   --physical-column g_c_mean \
   --no-umap \
-  --format png
+  --format pdf
 
 walrus-tusk probe-latent-decodability \
   examples/demo/outputs/demo/latents/demo_step10_full.npz \

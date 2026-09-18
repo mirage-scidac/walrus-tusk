@@ -276,8 +276,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["all", "autoregressive", "teacher_forced"],
         default="all",
         help=(
-            "Rows to project when the file contains teacher-forced embeddings. "
-            "Use autoregressive to reproduce rollout-only projections."
+            "Rows to plot from files that contain teacher-forced embeddings. "
+            "Default all plots both autoregressive and teacher_forced rows."
         ),
     )
     latent_plot_parser.add_argument(
@@ -285,8 +285,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["auto", "all", "autoregressive", "teacher_forced"],
         default="auto",
         help=(
-            "Rows used to fit PCA/UMAP before transforming plotted rows. "
-            "auto fits teacher_forced rows when paired embeddings are present."
+            "Rows used to fit the PCA/UMAP coordinate system before transforming "
+            "the plotted rows. auto fits teacher_forced rows when paired "
+            "embeddings are present."
         ),
     )
     latent_plot_parser.set_defaults(handler=_handle_plot_latent_projection)

@@ -273,12 +273,23 @@ latents and ground-truth-context latents land in the same projected space. It
 also writes `latent_pca_paired_latent_l2.png` and, if UMAP is enabled,
 `latent_umap_paired_latent_l2.png`.
 
-By default, paired files use the teacher-forced rows as the projection
-baseline: PCA/UMAP is fit on `teacher_forced` rows, then the selected rows are
-transformed into that same 2D coordinate system. This treats the
-ground-truth-conditioned trajectory as the reference map. To reproduce an
-older rollout-only projection from a teacher-forced file, filter to
-autoregressive rows and fit on those rows:
+Two plotting options control paired latent files:
+
+- `--embedding-kind` controls which rows are plotted. The default is `all`, so
+  files produced with `--include-teacher-forced` show both `autoregressive` and
+  `teacher_forced` points. Use `--embedding-kind teacher_forced` to plot only
+  ground-truth-context points, or `--embedding-kind autoregressive` to plot only
+  rollout-context points.
+- `--projection-fit-kind` controls which rows are used to fit the PCA/UMAP
+  coordinate system. The selected/plotted rows from `--embedding-kind` are then
+  transformed into that fitted coordinate system. The default is `auto`, which
+  fits on `teacher_forced` rows when a file contains both kinds; otherwise it
+  fits on all available rows.
+
+In other words, `--embedding-kind` is a row filter for what appears in the
+figure, while `--projection-fit-kind` defines the 2D map those rows are placed
+into. To reproduce an older rollout-only projection from a teacher-forced file,
+filter to autoregressive rows and fit on those rows:
 
 ```bash
 walrus-tusk plot-latent-projection \

@@ -165,6 +165,7 @@ def _constant_summary(
 def _physical_summaries(
     sample: PredictionSample,
     *,
+    variable_field_names: tuple[str, ...],
     constant_field_names: tuple[str, ...],
     steps: int,
 ) -> dict[str, np.ndarray]:
@@ -175,6 +176,13 @@ def _physical_summaries(
             summaries[f"{name}_mean"] = field_mean
             summaries[f"{name}_max"] = field_max
     summaries.update(
+        _damage_delta_summaries(
+            sample,
+            variable_field_names=variable_field_names,
+            steps=steps,
+        )
+    )
+    summaries.update(
         _constant_summary(
             sample,
             constant_field_names=constant_field_names,
@@ -182,6 +190,50 @@ def _physical_summaries(
         )
     )
     return summaries
+
+
+def _damage_delta_summaries(
+    sample: PredictionSample,
+    *,
+    variable_field_names: tuple[str, ...],
+    steps: int,
+) -> dict[str, np.ndarray]:
+    if not sample.reference_fields:
+        return {}
+    damage_name = next(
+        (
+            candidate
+            for candidate in ("damage", "d")
+            if candidate in sample.reference_fields and candidate in variable_field_names
+        ),
+        None,
+    )
+    if damage_name is None:
+        return {}
+    reference = np.asarray(
+        sample.reference_fields[damage_name],
+        dtype=np.float32,
+    )[:, :steps]
+    input_fields = np.asarray(sample.input_fields, dtype=np.float32)
+    if reference.ndim < 2 or input_fields.ndim < 3:
+        return {}
+    if reference.shape[0] != 1 or input_fields.shape[0] != 1:
+        raise ValueError("delta_d_max extraction expects one trajectory per sample.")
+    damage_index = variable_field_names.index(damage_name)
+    if damage_index >= input_fields.shape[-1]:
+        raise ValueError(
+            f"Cannot compute delta_d_max: field {damage_name!r} is not present "
+            "on the input field channel axis."
+        )
+    previous = np.take(input_fields[:, -1], damage_index, axis=-1)
+    frames = np.concatenate([previous[:, None], reference], axis=1)
+    deltas = np.abs(np.diff(frames, axis=1))[0]
+    reduce_axes = tuple(range(1, deltas.ndim))
+    if not reduce_axes:
+        values = deltas
+    else:
+        values = np.nanmax(deltas, axis=reduce_axes)
+    return {"delta_d_max": values.astype(np.float32, copy=False)}
 
 
 def _prediction_error_summaries(
@@ -556,6 +608,7 @@ def extract_latents(
             ).astype(np.float32, copy=False)
         summaries = _physical_summaries(
             sample,
+            variable_field_names=variable_field_names,
             constant_field_names=constant_field_names,
             steps=actual_steps,
         )

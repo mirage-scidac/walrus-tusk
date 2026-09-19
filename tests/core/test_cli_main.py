@@ -212,6 +212,8 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
             "autoregressive",
             "--projection-fit-kind",
             "teacher_forced",
+            "--crack-init-delta-cutoff",
+            "0.05",
         ]
     )
 
@@ -227,6 +229,7 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
     assert calls["include_umap"] is False
     assert calls["embedding_kind"] == "autoregressive"
     assert calls["projection_fit_kind"] == "teacher_forced"
+    assert calls["crack_init_delta_cutoff"] == 0.05
 
 
 def test_unified_cli_probe_latent_decodability_dispatches(monkeypatch) -> None:

@@ -231,7 +231,9 @@ walrus-tusk extract-latents \
 
 The `.npz` contains `trajectory_id`, `timestep`, `embedding`, metadata, and
 cheap physical summaries for available fields such as `damage_max`,
-`damage_mean`, `density_mean`, or `g_c_mean`.
+`damage_mean`, `density_mean`, or `g_c_mean`. For damage-field trajectories it
+also records `delta_d_max`, the largest pointwise damage change from the
+previous timestep.
 
 By default, latent extraction also records the latent state induced by ground
 truth context:
@@ -274,6 +276,19 @@ When both embedding kinds are present, projection plotting also writes
 latents and ground-truth-context latents land in the same projected space. It
 also writes `latent_pca_paired_latent_l2.pdf` and, if UMAP is enabled,
 `latent_umap_paired_latent_l2.pdf`.
+
+When `delta_d_max` is present, projection plotting also writes
+`latent_pca_crack_init.pdf` and, if UMAP is enabled,
+`latent_umap_crack_init.pdf`. These figures split each trajectory into
+`pre-crack-init` and `post-crack-init` points using the first timestep where
+`delta_d_max` is greater than `--crack-init-delta-cutoff`:
+
+```bash
+walrus-tusk plot-latent-projection \
+  /path/to/latents/config_name_teacher_forced.npz \
+  --output-dir /path/to/latent_plots \
+  --crack-init-delta-cutoff 0.02
+```
 
 Two plotting options control paired latent files:
 

@@ -57,6 +57,15 @@ def build_parser() -> argparse.ArgumentParser:
             "embeddings are present."
         ),
     )
+    parser.add_argument(
+        "--crack-init-delta-cutoff",
+        type=float,
+        default=0.02,
+        help=(
+            "Cutoff for delta_d_max used to split latent points into "
+            "pre-crack-init and post-crack-init plots. Defaults to 0.02."
+        ),
+    )
     return parser
 
 
@@ -70,6 +79,7 @@ def run_plot_latent_projection(
     random_state: int = 0,
     embedding_kind: str = "autoregressive",
     projection_fit_kind: str = "auto",
+    crack_init_delta_cutoff: float = 0.02,
 ) -> dict[str, object]:
     return plot_latent_projection(
         embedding_files=embedding_files,
@@ -80,6 +90,7 @@ def run_plot_latent_projection(
         random_state=random_state,
         embedding_kind=embedding_kind,
         projection_fit_kind=projection_fit_kind,
+        crack_init_delta_cutoff=crack_init_delta_cutoff,
     )
 
 
@@ -94,6 +105,7 @@ def main() -> None:
         random_state=args.random_state,
         embedding_kind=args.embedding_kind,
         projection_fit_kind=args.projection_fit_kind,
+        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

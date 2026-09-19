@@ -7,9 +7,14 @@ import numpy as np
 
 from walrus_tusk.cli.plot_latent_projection import build_parser, run_plot_latent_projection
 from walrus_tusk.cli.inspect_latents import inspect_latents
+from walrus_tusk.core import latent_projection
 from walrus_tusk.core.latent_projection import (
+    CRACK_INIT_POST_LABEL,
+    CRACK_INIT_PRE_LABEL,
+    _crack_init_labels,
     _embedding_kind_marker,
     _embedding_kind_label,
+    _pca_2d,
     plot_latent_projection,
 )
 
@@ -59,6 +64,27 @@ def _write_teacher_forced_embeddings(path: Path) -> None:
         paired_latent_l2=np.asarray([0.1, 0.2, 0.1, 0.2], dtype=np.float32),
         latent_l2_to_teacher=np.asarray([0.1, 0.2, 0.0, 0.0], dtype=np.float32),
         metadata_json=np.asarray(json.dumps({"config_id": "teacher_demo"})),
+    )
+
+
+def _write_crack_init_embeddings(path: Path) -> None:
+    np.savez_compressed(
+        path,
+        embedding=np.asarray(
+            [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.5, 1.0],
+                [2.0, 0.0, 1.0],
+                [3.0, 0.5, 1.0],
+                [4.0, 0.0, 1.0],
+                [5.0, 0.5, 1.0],
+            ],
+            dtype=np.float32,
+        ),
+        trajectory_id=np.asarray(["a", "a", "a", "b", "b", "b"]),
+        timestep=np.asarray([2, 3, 4, 2, 3, 4], dtype=np.int64),
+        delta_d_max=np.asarray([0.0, 0.03, 0.01, 0.0, 0.01, 0.02], dtype=np.float32),
+        metadata_json=np.asarray(json.dumps({"config_id": "crack_demo"})),
     )
 
 
@@ -138,8 +164,100 @@ def test_plot_latent_projection_can_filter_to_autoregressive_rows(
     assert output_names == {
         "latent_pca_trajectory.pdf",
         "latent_pca_timestep.pdf",
+        "latent_pca_embedding_kind.pdf",
         "latent_pca_paired_latent_l2.pdf",
     }
+
+
+def test_plot_latent_projection_renders_crack_init_coloring(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "crack_init.npz"
+    _write_crack_init_embeddings(embeddings)
+
+    result = plot_latent_projection(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+        crack_init_delta_cutoff=0.02,
+    )
+
+    output_names = {Path(path).name for path in result["output_paths"]}
+    assert result["crack_init_status"] == "rendered"
+    assert result["crack_init_delta_cutoff"] == 0.02
+    assert output_names == {
+        "latent_pca_trajectory.pdf",
+        "latent_pca_timestep.pdf",
+        "latent_pca_delta_d_max.pdf",
+        "latent_pca_crack_init.pdf",
+    }
+
+
+def test_crack_init_labels_split_each_trajectory(tmp_path: Path) -> None:
+    embeddings = tmp_path / "crack_init.npz"
+    _write_crack_init_embeddings(embeddings)
+    table = latent_projection.load_latent_embedding(embeddings)
+
+    labels = _crack_init_labels(table, delta_cutoff=0.02)
+
+    assert labels.tolist() == [
+        CRACK_INIT_PRE_LABEL,
+        CRACK_INIT_POST_LABEL,
+        CRACK_INIT_POST_LABEL,
+        CRACK_INIT_PRE_LABEL,
+        CRACK_INIT_PRE_LABEL,
+        CRACK_INIT_PRE_LABEL,
+    ]
+
+
+def test_projection_fit_kind_is_independent_from_plotted_embedding_kind(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    embeddings = tmp_path / "teacher_forced.npz"
+    _write_teacher_forced_embeddings(embeddings)
+    rendered: list[dict[str, object]] = []
+
+    def fake_plot_projection_grid(**kwargs):
+        rendered.append(kwargs)
+        return kwargs["output_path"]
+
+    monkeypatch.setattr(
+        latent_projection,
+        "_plot_projection_grid",
+        fake_plot_projection_grid,
+    )
+
+    result = latent_projection.plot_latent_projection(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+        embedding_kind="autoregressive",
+        projection_fit_kind="teacher_forced",
+    )
+
+    assert result["embedding_kind"] == "autoregressive"
+    assert result["resolved_projection_fit_kinds"] == ["teacher_forced"]
+    by_mode = {str(call["color_mode"]): call for call in rendered}
+    trajectory_table = by_mode["trajectory"]["tables"][0]
+    embedding_kind_table = by_mode["embedding_kind"]["tables"][0]
+    assert set(trajectory_table.embedding_kind.tolist()) == {"autoregressive"}
+    assert set(embedding_kind_table.embedding_kind.tolist()) == {
+        "autoregressive",
+        "teacher_forced",
+    }
+
+    with np.load(embeddings) as payload:
+        embedding = np.asarray(payload["embedding"], dtype=np.float32)
+        kinds = np.asarray(payload["embedding_kind"], dtype=str)
+    expected_projection = _pca_2d(
+        embedding,
+        fit_mask=kinds == "teacher_forced",
+    )[kinds == "autoregressive"]
+    np.testing.assert_allclose(
+        by_mode["trajectory"]["projections"][0],
+        expected_projection,
+    )
 
 
 def test_plot_latent_projection_cli_runner_accepts_physical_column(

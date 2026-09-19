@@ -145,6 +145,7 @@ def squared_damage_error(*, predicted_fields, reference_fields, sample, steps, t
         ]
         np.testing.assert_allclose(payload["density_mean"], [0.5, 0.5, 0.5, 0.5])
         np.testing.assert_allclose(payload["damage_max"], [35.0, 47.0, 35.0, 47.0])
+        np.testing.assert_allclose(payload["delta_d_max"], [12.0, 12.0, 12.0, 12.0])
         np.testing.assert_allclose(payload["damage_mae"], [29.5, 41.5, 29.5, 41.5])
         np.testing.assert_allclose(
             payload["damage_mse_custom"],

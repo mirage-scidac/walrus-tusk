@@ -17,8 +17,12 @@ DEFAULT_PHYSICAL_COLUMNS = (
     "gc_mean",
     "damage_max",
     "damage_mean",
+    "delta_d_max",
 )
 PAIRED_LATENT_DISTANCE_COLUMN = "paired_latent_l2"
+CRACK_INIT_DELTA_COLUMN = "delta_d_max"
+CRACK_INIT_PRE_LABEL = "pre-crack-init"
+CRACK_INIT_POST_LABEL = "post-crack-init"
 EMBEDDING_KIND_MARKERS = {
     "autoregressive": "o",
     "teacher_forced": "^",
@@ -312,6 +316,33 @@ def _embedding_kinds_present(tables: list[LatentEmbeddingTable]) -> list[str]:
     return ordered
 
 
+def _crack_init_labels(
+    table: LatentEmbeddingTable,
+    *,
+    delta_cutoff: float,
+) -> np.ndarray:
+    if CRACK_INIT_DELTA_COLUMN not in table.columns:
+        raise KeyError(
+            f"Column {CRACK_INIT_DELTA_COLUMN!r} is required for crack-init labels."
+        )
+    delta = np.asarray(table.columns[CRACK_INIT_DELTA_COLUMN], dtype=np.float32)
+    labels = np.full(table.embedding.shape[0], CRACK_INIT_PRE_LABEL, dtype="<U16")
+    for trajectory in sorted(set(table.trajectory_id.tolist())):
+        trajectory_mask = table.trajectory_id == trajectory
+        crossing_mask = trajectory_mask & np.isfinite(delta) & (delta > delta_cutoff)
+        if not np.any(crossing_mask):
+            continue
+        crossing_timestep = np.min(table.timestep[crossing_mask])
+        labels[trajectory_mask & (table.timestep >= crossing_timestep)] = (
+            CRACK_INIT_POST_LABEL
+        )
+    return labels
+
+
+def _has_crack_init_column(tables: list[LatentEmbeddingTable]) -> bool:
+    return all(CRACK_INIT_DELTA_COLUMN in table.columns for table in tables)
+
+
 def _plot_projection_grid(
     *,
     tables: list[LatentEmbeddingTable],
@@ -320,6 +351,7 @@ def _plot_projection_grid(
     output_path: Path,
     projection_name: str,
     physical_column: str | None,
+    crack_init_delta_cutoff: float = 0.02,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -359,17 +391,27 @@ def _plot_projection_grid(
 
     for axis, table, projection_index in zip(axes_row, tables, range(len(tables))):
         projection = projections[projection_index]
-        if color_mode in {"trajectory", "embedding_kind"}:
-            labels_source = (
-                table.trajectory_id
-                if color_mode == "trajectory"
-                else table.embedding_kind
-            )
-            unique_values = (
-                kind_legend_values
-                if color_mode == "embedding_kind"
-                else sorted(set(labels_source))
-            )
+        if color_mode in {"trajectory", "embedding_kind", "crack_init"}:
+            if color_mode == "trajectory":
+                labels_source = table.trajectory_id
+            elif color_mode == "embedding_kind":
+                labels_source = table.embedding_kind
+            else:
+                labels_source = _crack_init_labels(
+                    table,
+                    delta_cutoff=crack_init_delta_cutoff,
+                )
+            if color_mode == "embedding_kind":
+                unique_values = kind_legend_values
+            elif color_mode == "crack_init":
+                present_labels = set(labels_source)
+                unique_values = [
+                    value
+                    for value in (CRACK_INIT_PRE_LABEL, CRACK_INIT_POST_LABEL)
+                    if value in present_labels
+                ]
+            else:
+                unique_values = sorted(set(labels_source))
             unique_ids = {value: idx for idx, value in enumerate(unique_values)}
             colors = np.asarray([unique_ids[value] for value in labels_source])
             norm = plt.Normalize(vmin=0, vmax=max(len(unique_ids) - 1, 1))
@@ -503,6 +545,7 @@ def plot_latent_projection(
     random_state: int = 0,
     embedding_kind: str | None = "autoregressive",
     projection_fit_kind: str = "auto",
+    crack_init_delta_cutoff: float = 0.02,
 ) -> dict[str, Any]:
     all_tables = [load_latent_embedding(path) for path in embedding_files]
     if not all_tables:
@@ -555,6 +598,7 @@ def plot_latent_projection(
         len(set(table.embedding_kind.tolist())) > 1
         for table in all_tables
     )
+    render_crack_init_plot = _has_crack_init_column(plotted_tables)
 
     outputs: list[str] = []
     for projection_name, projections in projection_sets:
@@ -571,6 +615,7 @@ def plot_latent_projection(
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=None,
+                    crack_init_delta_cutoff=crack_init_delta_cutoff,
                 )
                 outputs.append(str(rendered))
         if render_embedding_kind_plot:
@@ -583,6 +628,23 @@ def plot_latent_projection(
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=None,
+                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                )
+                outputs.append(str(rendered))
+        if render_crack_init_plot:
+            for fmt in normalized_formats:
+                path = output_root / f"latent_{projection_name}_crack_init.{fmt}"
+                rendered = _plot_projection_grid(
+                    tables=plotted_tables,
+                    projections=[
+                        projection[mask]
+                        for projection, mask in zip(projections, plotted_masks)
+                    ],
+                    color_mode="crack_init",
+                    output_path=path,
+                    projection_name=projection_name,
+                    physical_column=None,
+                    crack_init_delta_cutoff=crack_init_delta_cutoff,
                 )
                 outputs.append(str(rendered))
         for physical_column_name in physical_columns:
@@ -598,6 +660,7 @@ def plot_latent_projection(
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=physical_column_name,
+                    crack_init_delta_cutoff=crack_init_delta_cutoff,
                 )
                 outputs.append(str(rendered))
 
@@ -611,4 +674,8 @@ def plot_latent_projection(
         "embedding_kind": embedding_kind or "all",
         "projection_fit_kind": projection_fit_kind,
         "resolved_projection_fit_kinds": resolved_fit_kinds,
+        "crack_init_delta_cutoff": crack_init_delta_cutoff,
+        "crack_init_status": (
+            "rendered" if render_crack_init_plot else "skipped_missing_delta_d_max"
+        ),
     }

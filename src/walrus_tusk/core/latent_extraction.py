@@ -411,6 +411,125 @@ def _rectangularize(rows: dict[str, list[Any]]) -> dict[str, np.ndarray]:
     return payload
 
 
+def _initial_rows() -> dict[str, list[Any]]:
+    return {
+        "trajectory_id": [],
+        "trajectory_path": [],
+        "sample_index": [],
+        "timestep": [],
+        "embedding_kind": [],
+        "embedding": [],
+    }
+
+
+def _rows_from_payload(payload: Mapping[str, Any]) -> dict[str, list[Any]]:
+    if "embedding" not in payload:
+        raise ValueError("Cannot resume latent extraction: existing file has no embedding.")
+    row_count = int(np.asarray(payload["embedding"]).shape[0])
+    rows = _initial_rows()
+    for key in rows:
+        if key == "embedding":
+            rows[key] = [
+                np.asarray(value, dtype=np.float32)
+                for value in np.asarray(payload[key], dtype=np.float32)
+            ]
+        elif key in payload:
+            rows[key] = np.asarray(payload[key]).tolist()
+        elif key == "embedding_kind":
+            rows[key] = ["autoregressive"] * row_count
+        else:
+            raise ValueError(
+                f"Cannot resume latent extraction: existing file is missing {key!r}."
+            )
+    for key, values in payload.items():
+        if key in rows or key == "metadata_json":
+            continue
+        array = np.asarray(values)
+        if array.shape[:1] == (row_count,):
+            rows[key] = array.tolist()
+    return rows
+
+
+def _load_existing_rows(path: Path) -> tuple[dict[str, list[Any]], dict[str, Any]]:
+    with np.load(path, allow_pickle=False) as payload:
+        metadata = _load_existing_metadata(payload)
+        rows = _rows_from_payload({name: payload[name] for name in payload.files})
+    return rows, metadata
+
+
+def _load_existing_metadata(payload: Any) -> dict[str, Any]:
+    if "metadata_json" not in payload.files:
+        return {}
+    raw = payload["metadata_json"]
+    text = str(raw.item() if hasattr(raw, "item") else raw)
+    loaded = json.loads(text)
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _validate_resume_metadata(
+    existing: Mapping[str, Any],
+    expected: Mapping[str, Any],
+) -> None:
+    if not existing:
+        return
+    checks = (
+        "format",
+        "config_id",
+        "checkpoint_path",
+        "effective_config_path",
+        "dataset_path",
+        "latent_source",
+        "pooling",
+        "input_steps",
+        "variable_field_names",
+        "constant_field_names",
+        "custom_metrics",
+        "include_teacher_forced",
+    )
+    mismatches = [
+        key
+        for key in checks
+        if key in existing and existing[key] != expected.get(key)
+    ]
+    if mismatches:
+        details = ", ".join(
+            f"{key}: existing={existing.get(key)!r}, current={expected.get(key)!r}"
+            for key in mismatches
+        )
+        raise ValueError(
+            "Cannot resume latent extraction because the existing output metadata "
+            f"does not match this run ({details}). Use a different --output-path "
+            "or pass --no-resume to overwrite."
+        )
+
+
+def _save_latent_rows(
+    output_path: Path,
+    rows: dict[str, list[Any]],
+    *,
+    metadata: Mapping[str, Any],
+    is_partial: bool,
+) -> dict[str, Any]:
+    payload = _rectangularize(rows)
+    saved_metadata = dict(metadata)
+    saved_metadata.update(
+        {
+            "num_rows": int(payload["embedding"].shape[0]),
+            "embedding_dim": int(payload["embedding"].shape[1]),
+            "completed_trajectories": len(set(payload["trajectory_path"].tolist())),
+            "is_partial": is_partial,
+        }
+    )
+    tmp_path = output_path.with_suffix(output_path.suffix + ".tmp.npz")
+    np.savez_compressed(
+        tmp_path,
+        **payload,
+        metadata_json=np.asarray(json.dumps(saved_metadata, sort_keys=True)),
+    )
+    tmp_path.replace(output_path)
+    return saved_metadata
+
+
 def _stack_reference_fields(
     sample: PredictionSample,
     *,
@@ -501,6 +620,8 @@ def extract_latents(
     max_trajectories: int | None = None,
     custom_metrics: Iterable[str] | None = None,
     include_teacher_forced: bool = True,
+    save_every_trajectories: int = 5,
+    resume: bool = True,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Extract spatial-mean pooled processor latents for validation trajectories."""
@@ -518,6 +639,8 @@ def extract_latents(
         raise ValueError("input_steps must be >= 1 when provided")
     if max_trajectories is not None and max_trajectories < 1:
         raise ValueError("max_trajectories must be >= 1 when provided")
+    if save_every_trajectories < 1:
+        raise ValueError("save_every_trajectories must be >= 1")
 
     trajectory_files = discover_trajectory_files(dataset_path)
     if max_trajectories is not None:
@@ -553,15 +676,45 @@ def extract_latents(
         _load_custom_metric(spec) for spec in (custom_metrics or [])
     ]
 
-    rows: dict[str, list[Any]] = {
-        "trajectory_id": [],
-        "trajectory_path": [],
-        "sample_index": [],
-        "timestep": [],
-        "embedding_kind": [],
-        "embedding": [],
+    metadata = {
+        "format": "walrus_tusk_latent_embeddings_npz",
+        "format_version": 1,
+        "config_id": resolved_config_id,
+        "checkpoint_path": str(checkpoint_dir),
+        "effective_config_path": str(config_path),
+        "dataset_path": str(Path(dataset_path).expanduser().resolve()),
+        "latent_source": LATENT_SOURCE,
+        "pooling": POOLING,
+        "input_steps": resolved_input_steps,
+        "num_trajectories": len(trajectory_files),
+        "variable_field_names": list(variable_field_names),
+        "constant_field_names": list(constant_field_names),
+        "custom_metrics": [spec for spec, _metric in loaded_custom_metrics],
+        "include_teacher_forced": include_teacher_forced,
+        "save_every_trajectories": save_every_trajectories,
     }
+    rows = _initial_rows()
+    existing_metadata: dict[str, Any] = {}
+    skipped_trajectories = 0
+    extracted_trajectories = 0
+    if resume and resolved_output_path.is_file():
+        rows, existing_metadata = _load_existing_rows(resolved_output_path)
+        _validate_resume_metadata(existing_metadata, metadata)
+        skipped_trajectories = len(set(str(path) for path in rows["trajectory_path"]))
+        log_fn(
+            f"Resuming from {resolved_output_path}: "
+            f"{len(rows['embedding'])} existing rows across "
+            f"{skipped_trajectories} completed trajectories"
+        )
+    completed_paths = set(str(path) for path in rows["trajectory_path"])
+    trajectories_since_save = 0
     for sample_number, trajectory_path in enumerate(trajectory_files):
+        if str(trajectory_path) in completed_paths:
+            log_fn(
+                f"Skipping already extracted trajectory {trajectory_path.name} "
+                f"({sample_number + 1}/{len(trajectory_files)})"
+            )
+            continue
         sample = _load_sample(
             trajectory_path,
             input_steps=resolved_input_steps,
@@ -678,30 +831,28 @@ def extract_latents(
                 summaries=teacher_summaries,
                 embedding_kind="teacher_forced",
             )
+        completed_paths.add(str(trajectory_path))
+        extracted_trajectories += 1
+        trajectories_since_save += 1
+        if trajectories_since_save >= save_every_trajectories:
+            checkpoint_metadata = _save_latent_rows(
+                resolved_output_path,
+                rows,
+                metadata=metadata,
+                is_partial=True,
+            )
+            trajectories_since_save = 0
+            log_fn(
+                f"Saved partial latent file with "
+                f"{checkpoint_metadata['completed_trajectories']} completed "
+                f"trajectories and {checkpoint_metadata['num_rows']} rows"
+            )
 
-    payload = _rectangularize(rows)
-    metadata = {
-        "format": "walrus_tusk_latent_embeddings_npz",
-        "format_version": 1,
-        "config_id": resolved_config_id,
-        "checkpoint_path": str(checkpoint_dir),
-        "effective_config_path": str(config_path),
-        "dataset_path": str(Path(dataset_path).expanduser().resolve()),
-        "latent_source": LATENT_SOURCE,
-        "pooling": POOLING,
-        "input_steps": resolved_input_steps,
-        "num_trajectories": len(trajectory_files),
-        "num_rows": int(payload["embedding"].shape[0]),
-        "embedding_dim": int(payload["embedding"].shape[1]),
-        "variable_field_names": list(variable_field_names),
-        "constant_field_names": list(constant_field_names),
-        "custom_metrics": [spec for spec, _metric in loaded_custom_metrics],
-        "include_teacher_forced": include_teacher_forced,
-    }
-    np.savez_compressed(
+    metadata = _save_latent_rows(
         resolved_output_path,
-        **payload,
-        metadata_json=np.asarray(json.dumps(metadata, sort_keys=True)),
+        rows,
+        metadata=metadata,
+        is_partial=False,
     )
     log_fn(
         f"Saved {metadata['num_rows']} latent rows to {resolved_output_path} "
@@ -713,6 +864,10 @@ def extract_latents(
         "num_rows": metadata["num_rows"],
         "embedding_dim": metadata["embedding_dim"],
         "num_trajectories": metadata["num_trajectories"],
+        "completed_trajectories": metadata["completed_trajectories"],
+        "extracted_trajectories": extracted_trajectories,
+        "skipped_trajectories": skipped_trajectories,
+        "resumed": bool(existing_metadata),
         "latent_source": LATENT_SOURCE,
         "pooling": POOLING,
     }

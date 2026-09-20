@@ -72,6 +72,8 @@ def test_unified_cli_extract_latents_dispatches(monkeypatch) -> None:
             "3",
             "--custom-metric",
             "metrics.py:custom_loss",
+            "--save-every-trajectories",
+            "7",
             "--device",
             "cpu",
         ]
@@ -88,6 +90,8 @@ def test_unified_cli_extract_latents_dispatches(monkeypatch) -> None:
     assert calls["max_trajectories"] == 3
     assert calls["custom_metrics"] == ["metrics.py:custom_loss"]
     assert calls["include_teacher_forced"] is True
+    assert calls["save_every_trajectories"] == 7
+    assert calls["resume"] is True
     assert calls["device"] == "cpu"
 
 
@@ -113,12 +117,14 @@ def test_unified_cli_extract_latents_can_exclude_teacher_forced(monkeypatch) -> 
             "--output-path",
             "latents.npz",
             "--exclude-teacher-forced",
+            "--no-resume",
         ]
     )
 
     args.handler(args)
 
     assert calls["include_teacher_forced"] is False
+    assert calls["resume"] is False
 
 
 def test_unified_cli_inspect_latents_dispatches(monkeypatch) -> None:

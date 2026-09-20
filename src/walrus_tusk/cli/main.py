@@ -166,6 +166,24 @@ def build_parser() -> argparse.ArgumentParser:
             "paired_latent_l2 and latent_l2_to_teacher distance columns."
         ),
     )
+    latents_parser.add_argument(
+        "--save-every-trajectories",
+        "--save_every_trajectories",
+        dest="save_every_trajectories",
+        type=int,
+        default=5,
+        help=(
+            "Write a resumable partial .npz after this many completed trajectories. "
+            "Defaults to 5."
+        ),
+    )
+    latents_parser.add_argument(
+        "--no-resume",
+        dest="resume",
+        action="store_false",
+        help="Overwrite --output-path instead of resuming an existing partial file.",
+    )
+    latents_parser.set_defaults(resume=True)
     latents_parser.set_defaults(handler=_handle_extract_latents)
 
     inspect_latents_parser = subparsers.add_parser(
@@ -531,6 +549,8 @@ def _handle_extract_latents(args: argparse.Namespace) -> None:
         max_trajectories=args.max_trajectories,
         custom_metrics=args.custom_metrics,
         include_teacher_forced=not args.exclude_teacher_forced,
+        save_every_trajectories=args.save_every_trajectories,
+        resume=args.resume,
         log=_log,
     )
     print("Latent extraction complete")

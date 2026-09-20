@@ -229,6 +229,23 @@ walrus-tusk extract-latents \
   --device cuda
 ```
 
+Extraction writes resumable partial `.npz` files as it goes. By default it
+saves after every 5 completed trajectories and resumes from `--output-path` if
+the command is restarted:
+
+```bash
+walrus-tusk extract-latents \
+  --checkpoint-path /path/to/run/checkpoints/step_<number> \
+  --effective-config-path /path/to/run/effective_config.yaml \
+  --dataset-path /path/to/valid_or_test_trajectories \
+  --output-path /path/to/latents/config_name.npz \
+  --config-id config_name \
+  --save-every-trajectories 5
+```
+
+Pass `--no-resume` to overwrite an existing output file instead of appending
+missing trajectories.
+
 The `.npz` contains `trajectory_id`, `timestep`, `embedding`, metadata, and
 cheap physical summaries for available fields such as `damage_max`,
 `damage_mean`, `density_mean`, or `g_c_mean`. For damage-field trajectories it

@@ -75,12 +75,12 @@ def _write_checkpoint_and_config(tmp_path: Path) -> tuple[Path, Path]:
     return checkpoint_dir, effective_config
 
 
-def _write_hdf5(path: Path) -> None:
+def _write_hdf5(path: Path, *, sample_id: str = "sample-a") -> None:
     h5py = pytest.importorskip("h5py")
     damage = np.arange(1 * 5 * 3 * 4, dtype=np.float32).reshape(1, 5, 3, 4)
     density = np.full((1, 3, 4), 0.5, dtype=np.float32)
     with h5py.File(path, "w") as handle:
-        handle.create_dataset("sample_ids", data=np.asarray([b"sample-a"]))
+        handle.create_dataset("sample_ids", data=np.asarray([sample_id.encode("utf-8")]))
         fields = handle.create_group("fields")
         fields.create_dataset("damage", data=damage)
         constants = handle.create_group("constants")
@@ -156,3 +156,55 @@ def squared_damage_error(*, predicted_fields, reference_fields, sample, steps, t
         np.testing.assert_allclose(payload["latent_l2_to_teacher"], [0.0, 0.0, 0.0, 0.0])
         assert "unit_config" in str(payload["metadata_json"])
         assert "include_teacher_forced" in str(payload["metadata_json"])
+
+
+def test_extract_latents_resumes_existing_output(tmp_path: Path) -> None:
+    checkpoint_dir, effective_config = _write_checkpoint_and_config(tmp_path)
+    data_dir = tmp_path / "samples"
+    data_dir.mkdir()
+    _write_hdf5(data_dir / "sample_a.h5", sample_id="sample-a")
+    _write_hdf5(data_dir / "sample_b.h5", sample_id="sample-b")
+    output_path = tmp_path / "latents.npz"
+
+    first = extract_latents(
+        checkpoint_path=checkpoint_dir,
+        effective_config_path=effective_config,
+        dataset_path=data_dir,
+        output_path=output_path,
+        config_id="unit_config",
+        num_rollout_steps=2,
+        max_trajectories=1,
+        device="cpu",
+        include_teacher_forced=False,
+        save_every_trajectories=1,
+    )
+    assert first["completed_trajectories"] == 1
+    assert first["extracted_trajectories"] == 1
+
+    resumed = extract_latents(
+        checkpoint_path=checkpoint_dir,
+        effective_config_path=effective_config,
+        dataset_path=data_dir,
+        output_path=output_path,
+        config_id="unit_config",
+        num_rollout_steps=2,
+        device="cpu",
+        include_teacher_forced=False,
+        save_every_trajectories=1,
+        resume=True,
+    )
+
+    assert resumed["resumed"] is True
+    assert resumed["completed_trajectories"] == 2
+    assert resumed["extracted_trajectories"] == 1
+    assert resumed["skipped_trajectories"] == 1
+    with np.load(output_path) as payload:
+        assert payload["trajectory_id"].tolist() == [
+            "sample-a",
+            "sample-a",
+            "sample-b",
+            "sample-b",
+        ]
+        metadata = str(payload["metadata_json"])
+        assert '"completed_trajectories": 2' in metadata
+        assert '"is_partial": false' in metadata

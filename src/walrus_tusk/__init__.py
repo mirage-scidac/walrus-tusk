@@ -7,6 +7,7 @@ from walrus_tusk.core.dataset_selector import DatasetSelector, HDF5Layout, Predi
 from walrus_tusk.core.latent_extraction import extract_latents
 from walrus_tusk.core.latent_probe import probe_latent_decodability
 from walrus_tusk.core.latent_projection import plot_latent_projection
+from walrus_tusk.core.latent_teacher_drift import plot_latent_teacher_drift
 from walrus_tusk.core.latent_velocity import plot_latent_velocity
 from walrus_tusk.core.predictor import WalrusPredictor, export_model_bundle
 from walrus_tusk.core.rendering import render_walrus_config
@@ -24,6 +25,7 @@ __all__ = [
     "export_model_bundle",
     "extract_latents",
     "plot_latent_projection",
+    "plot_latent_teacher_drift",
     "plot_latent_velocity",
     "probe_latent_decodability",
     "render_config",

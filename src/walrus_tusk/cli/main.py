@@ -11,6 +11,7 @@ from walrus_tusk.cli.add_latent_column import run_add_latent_column
 from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.cli.inspect_latents import inspect_latents
 from walrus_tusk.cli.plot_latent_projection import run_plot_latent_projection
+from walrus_tusk.cli.plot_latent_teacher_drift import run_plot_latent_teacher_drift
 from walrus_tusk.cli.plot_latent_velocity import run_plot_latent_velocity
 from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
 from walrus_tusk.cli.probe_latent_decodability import run_probe_latent_decodability
@@ -385,6 +386,57 @@ def build_parser() -> argparse.ArgumentParser:
         help="Threshold for --initiation-column. Both flags are required for markers.",
     )
     velocity_parser.set_defaults(handler=_handle_plot_latent_velocity)
+
+    teacher_drift_parser = subparsers.add_parser(
+        "plot-latent-teacher-drift",
+        help="Plot autoregressive latent drift from teacher-forced state",
+    )
+    teacher_drift_parser.add_argument("embedding_files", nargs="+")
+    teacher_drift_parser.add_argument(
+        "--output-dir",
+        required=True,
+        help="Directory where figures are written",
+    )
+    teacher_drift_parser.add_argument(
+        "--crack-init-delta-cutoff",
+        type=float,
+        default=0.02,
+        help="First delta_d_max greater than this value defines crack init.",
+    )
+    teacher_drift_parser.add_argument(
+        "--normalization",
+        choices=["raw", "teacher-norm", "teacher-step"],
+        default="teacher-step",
+        help=(
+            "How to normalize latent_l2_to_teacher. teacher-step divides by "
+            "each trajectory's average teacher-forced latent step size."
+        ),
+    )
+    teacher_drift_parser.add_argument(
+        "--spread",
+        choices=["std", "minmax"],
+        default="std",
+        help="Band shown around each mean curve. Defaults to std.",
+    )
+    teacher_drift_parser.add_argument("--window-start", type=float, default=20.0)
+    teacher_drift_parser.add_argument("--window-end", type=float, default=40.0)
+    teacher_drift_parser.add_argument(
+        "--format",
+        dest="formats",
+        action="append",
+        default=None,
+        help="Output format, e.g. pdf or png. Can be repeated. Defaults to pdf.",
+    )
+    teacher_drift_parser.add_argument(
+        "--no-raw-diagnostic",
+        dest="include_raw_diagnostic",
+        action="store_false",
+        help="Skip the extra raw latent_l2_to_teacher aggregate when normalized.",
+    )
+    teacher_drift_parser.set_defaults(
+        include_raw_diagnostic=True,
+        handler=_handle_plot_latent_teacher_drift,
+    )
     return parser
 
 
@@ -725,6 +777,23 @@ def _handle_plot_latent_velocity(args: argparse.Namespace) -> None:
         initiation_threshold=args.initiation_threshold,
     )
     print("Latent velocity plotting complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_plot_latent_teacher_drift(args: argparse.Namespace) -> None:
+    result = run_plot_latent_teacher_drift(
+        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
+        output_dir=Path(args.output_dir).expanduser().resolve(),
+        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
+        normalization=args.normalization,
+        spread=args.spread,
+        window_start=args.window_start,
+        window_end=args.window_end,
+        formats=args.formats,
+        include_raw_diagnostic=args.include_raw_diagnostic,
+    )
+    print("Latent teacher-drift plotting complete")
     for key, value in result.items():
         print(f"{key}: {value}")
 

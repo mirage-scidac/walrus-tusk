@@ -452,6 +452,38 @@ walrus-tusk plot-latent-velocity \
   --initiation-threshold 0.95
 ```
 
+Plot autoregressive latent drift from the matching teacher-forced latent state,
+aligned by crack initiation:
+
+```bash
+walrus-tusk plot-latent-teacher-drift \
+  /path/to/latents/M_d.npz \
+  /path/to/latents/M_du.npz \
+  --output-dir /path/to/latent_teacher_drift \
+  --crack-init-delta-cutoff 0.02 \
+  --normalization teacher-step \
+  --window-start 20 \
+  --window-end 40
+```
+
+This command filters to `embedding_kind == autoregressive`, uses
+`latent_l2_to_teacher` as the drift signal, recenters each trajectory at the
+first timestep where `delta_d_max` exceeds the crack-init cutoff, and writes:
+
+- `latent_teacher_drift_since_crack_init.pdf`: mean drift with a spread band.
+- `latent_teacher_drift_spaghetti.pdf`: one faint line per trajectory.
+- `latent_teacher_drift_window_summary.pdf`: per-trajectory mean drift over the
+  requested post-initiation window.
+- `latent_teacher_drift_since_crack_init_raw.pdf`: raw drift diagnostic when a
+  normalized plot is requested.
+
+Use `--normalization raw` only when comparing embedding spaces with similar
+dimensions and activation scales. `--normalization teacher-norm` divides by the
+matching teacher-forced embedding norm. The default,
+`--normalization teacher-step`, divides by each trajectory's average
+teacher-forced latent step size, making cross-config comparisons less sensitive
+to embedding scale.
+
 The bundled local demo can exercise the full workflow after running
 `examples/demo/main.sh`:
 

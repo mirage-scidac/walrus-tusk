@@ -238,6 +238,59 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
     assert calls["crack_init_delta_cutoff"] == 0.05
 
 
+def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
+    calls = {}
+
+    def fake_run_plot_latent_teacher_drift(**kwargs):
+        calls.update(kwargs)
+        return {"output_paths": ["plot.png"]}
+
+    monkeypatch.setattr(
+        cli_main,
+        "run_plot_latent_teacher_drift",
+        fake_run_plot_latent_teacher_drift,
+    )
+
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "plot-latent-teacher-drift",
+            "first.npz",
+            "second.npz",
+            "--output-dir",
+            "plots",
+            "--crack-init-delta-cutoff",
+            "0.03",
+            "--normalization",
+            "teacher-norm",
+            "--spread",
+            "minmax",
+            "--window-start",
+            "10",
+            "--window-end",
+            "30",
+            "--format",
+            "png",
+            "--no-raw-diagnostic",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["embedding_files"] == [
+        Path("first.npz").resolve(),
+        Path("second.npz").resolve(),
+    ]
+    assert calls["output_dir"] == Path("plots").resolve()
+    assert calls["crack_init_delta_cutoff"] == 0.03
+    assert calls["normalization"] == "teacher-norm"
+    assert calls["spread"] == "minmax"
+    assert calls["window_start"] == 10.0
+    assert calls["window_end"] == 30.0
+    assert calls["formats"] == ["png"]
+    assert calls["include_raw_diagnostic"] is False
+
+
 def test_unified_cli_probe_latent_decodability_dispatches(monkeypatch) -> None:
     calls = {}
 

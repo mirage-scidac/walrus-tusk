@@ -349,12 +349,27 @@ def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
             "embeddings.npz",
             "--output",
             "velocity.png",
+            "--output-dir",
+            "velocity_plots",
             "--max-trajectories",
             "2",
             "--initiation-column",
             "damage_max",
             "--initiation-threshold",
             "0.5",
+            "--align-to-crack-init",
+            "--crack-init-delta-cutoff",
+            "0.03",
+            "--spread",
+            "minmax",
+            "--window-start",
+            "5",
+            "--window-end",
+            "15",
+            "--format",
+            "png",
+            "--embedding-kind",
+            "all",
         ]
     )
 
@@ -362,9 +377,17 @@ def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
 
     assert calls["embedding_files"] == [Path("embeddings.npz").resolve()]
     assert calls["output_path"] == Path("velocity.png").resolve()
+    assert calls["output_dir"] == Path("velocity_plots").resolve()
     assert calls["max_trajectories"] == 2
     assert calls["initiation_column"] == "damage_max"
     assert calls["initiation_threshold"] == 0.5
+    assert calls["align_to_crack_init"] is True
+    assert calls["crack_init_delta_cutoff"] == 0.03
+    assert calls["spread"] == "minmax"
+    assert calls["window_start"] == 5.0
+    assert calls["window_end"] == 15.0
+    assert calls["formats"] == ["png"]
+    assert calls["embedding_kind"] == "all"
 
 
 def test_unified_cli_rollout_relaunches_with_torchrun_when_saved_config_is_distributed(

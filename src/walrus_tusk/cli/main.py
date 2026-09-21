@@ -364,7 +364,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Plot latent step-to-step displacement over rollout time",
     )
     velocity_parser.add_argument("embedding_files", nargs="+")
-    velocity_parser.add_argument("--output", required=True, help="Output image path, e.g. velocity.png")
+    velocity_parser.add_argument("--output", default=None, help="Output image path for the legacy per-config plot, e.g. velocity.png")
+    velocity_parser.add_argument("--output-dir", default=None, help="Directory for aggregate/spaghetti velocity figures")
     velocity_parser.add_argument(
         "--max-trajectories",
         type=int,
@@ -384,6 +385,38 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="Threshold for --initiation-column. Both flags are required for markers.",
+    )
+    velocity_parser.add_argument(
+        "--align-to-crack-init",
+        action="store_true",
+        help="Recenter aggregate/spaghetti plots at the first delta_d_max crossing.",
+    )
+    velocity_parser.add_argument(
+        "--crack-init-delta-cutoff",
+        type=float,
+        default=0.02,
+        help="First delta_d_max >= this value defines crack init for velocity alignment.",
+    )
+    velocity_parser.add_argument(
+        "--spread",
+        choices=["std", "minmax"],
+        default="std",
+        help="Band shown around each aggregate mean curve. Defaults to std.",
+    )
+    velocity_parser.add_argument("--window-start", type=float, default=20.0)
+    velocity_parser.add_argument("--window-end", type=float, default=40.0)
+    velocity_parser.add_argument(
+        "--format",
+        dest="formats",
+        action="append",
+        default=None,
+        help="Output format for --output-dir figures. Can be repeated. Defaults to pdf.",
+    )
+    velocity_parser.add_argument(
+        "--embedding-kind",
+        choices=["all", "autoregressive", "teacher_forced"],
+        default="autoregressive",
+        help="Rows used to compute latent velocity. Defaults to autoregressive.",
     )
     velocity_parser.set_defaults(handler=_handle_plot_latent_velocity)
 
@@ -771,10 +804,18 @@ def _handle_probe_latent_decodability(args: argparse.Namespace) -> None:
 def _handle_plot_latent_velocity(args: argparse.Namespace) -> None:
     result = run_plot_latent_velocity(
         embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
-        output_path=Path(args.output).expanduser().resolve(),
+        output_path=Path(args.output).expanduser().resolve() if args.output else None,
+        output_dir=Path(args.output_dir).expanduser().resolve() if args.output_dir else None,
         max_trajectories=args.max_trajectories,
         initiation_column=args.initiation_column,
         initiation_threshold=args.initiation_threshold,
+        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
+        align_to_crack_init=args.align_to_crack_init,
+        spread=args.spread,
+        window_start=args.window_start,
+        window_end=args.window_end,
+        formats=args.formats,
+        embedding_kind=args.embedding_kind,
     )
     print("Latent velocity plotting complete")
     for key, value in result.items():

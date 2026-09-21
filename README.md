@@ -452,6 +452,29 @@ walrus-tusk plot-latent-velocity \
   --initiation-threshold 0.95
 ```
 
+For model comparisons, write the velocity plot collection and align trajectories
+by crack initiation:
+
+```bash
+walrus-tusk plot-latent-velocity \
+  /path/to/latents/M_d.npz \
+  /path/to/latents/M_du.npz \
+  /path/to/latents/M_extra.npz \
+  --output-dir /path/to/latent_velocity_plots \
+  --align-to-crack-init \
+  --crack-init-delta-cutoff 0.02 \
+  --spread std \
+  --window-start 20 \
+  --window-end 40
+```
+
+The collection writes `latent_velocity_since_crack_init.pdf` with all models on
+the same axes, `latent_velocity_spaghetti_since_crack_init.pdf` with one faint
+line per trajectory, and `latent_velocity_window_summary.pdf` summarizing the
+requested post-initiation window. Use `--spread minmax` for an envelope instead
+of mean ± 1 SD. The command accepts any number of embedding files, including
+three-model comparisons.
+
 Plot autoregressive latent drift from the matching teacher-forced latent state,
 aligned by crack initiation:
 

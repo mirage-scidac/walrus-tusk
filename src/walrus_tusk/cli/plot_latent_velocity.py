@@ -51,6 +51,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--window-start", type=float, default=20.0)
     parser.add_argument("--window-end", type=float, default=40.0)
     parser.add_argument(
+        "--max-trajectory-length",
+        type=int,
+        default=None,
+        help=(
+            "Maximum trajectory window to keep. With --align-to-crack-init, "
+            "this is interpreted as timesteps after crack initiation."
+        ),
+    )
+    parser.add_argument(
         "--format",
         dest="formats",
         action="append",
@@ -81,6 +90,7 @@ def run_plot_latent_velocity(
     window_end: float = 40.0,
     formats: list[str] | None = None,
     embedding_kind: str = "autoregressive",
+    max_trajectory_length: int | None = None,
 ) -> dict[str, object]:
     return plot_latent_velocity(
         embedding_files=embedding_files,
@@ -96,6 +106,7 @@ def run_plot_latent_velocity(
         window_end=window_end,
         formats=formats or ["pdf"],
         embedding_kind=embedding_kind,
+        max_trajectory_length=max_trajectory_length,
     )
 
 
@@ -115,6 +126,7 @@ def main() -> None:
         window_end=args.window_end,
         formats=args.formats,
         embedding_kind=args.embedding_kind,
+        max_trajectory_length=args.max_trajectory_length,
     )
     print("Latent velocity plotting complete")
     for key, value in result.items():

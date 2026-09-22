@@ -141,7 +141,10 @@ def _trajectory_series(
     *,
     delta_cutoff: float,
     normalization: str,
+    max_trajectory_length: int | None = None,
 ) -> tuple[list[_TrajectoryDrift], list[str], str]:
+    if max_trajectory_length is not None and max_trajectory_length < 1:
+        raise ValueError("max_trajectory_length must be at least 1 when provided.")
     drift_column = _available_drift_column(table)
     drift_values = np.asarray(table.columns[drift_column], dtype=np.float32)
     series: list[_TrajectoryDrift] = []
@@ -173,6 +176,10 @@ def _trajectory_series(
         drift = drift_values[ordered] / denominators
         relative_timestep = table.timestep[ordered].astype(np.float32) - crack_timestep
         finite = np.isfinite(relative_timestep) & np.isfinite(drift)
+        if max_trajectory_length is not None:
+            finite &= (relative_timestep >= 0) & (
+                relative_timestep <= max_trajectory_length
+            )
         if not np.any(finite):
             skipped.append(trajectory_id)
             continue
@@ -363,6 +370,7 @@ def _collect_series(
     *,
     crack_init_delta_cutoff: float,
     normalization: str,
+    max_trajectory_length: int | None = None,
 ) -> tuple[list[_TrajectoryDrift], dict[str, list[str]], list[str]]:
     all_series: list[_TrajectoryDrift] = []
     skipped: dict[str, list[str]] = {}
@@ -372,6 +380,7 @@ def _collect_series(
             table,
             delta_cutoff=crack_init_delta_cutoff,
             normalization=normalization,
+            max_trajectory_length=max_trajectory_length,
         )
         all_series.extend(series)
         skipped[table.config_id] = skipped_for_table
@@ -395,12 +404,15 @@ def plot_latent_teacher_drift(
     window_end: float = 40.0,
     formats: Iterable[str] = ("pdf",),
     include_raw_diagnostic: bool = True,
+    max_trajectory_length: int | None = None,
 ) -> dict[str, Any]:
     tables = [load_latent_embedding(path) for path in embedding_files]
     if not tables:
         raise ValueError("At least one embeddings file is required.")
     if window_end < window_start:
         raise ValueError("window_end must be >= window_start")
+    if max_trajectory_length is not None and max_trajectory_length < 1:
+        raise ValueError("max_trajectory_length must be at least 1 when provided.")
     normalized_formats = tuple(sorted({str(fmt).lower().lstrip(".") for fmt in formats}))
     if not normalized_formats:
         raise ValueError("At least one output format is required.")
@@ -410,6 +422,7 @@ def plot_latent_teacher_drift(
         tables,
         crack_init_delta_cutoff=crack_init_delta_cutoff,
         normalization=normalization,
+        max_trajectory_length=max_trajectory_length,
     )
     outputs: list[str] = []
     for fmt in normalized_formats:
@@ -442,6 +455,7 @@ def plot_latent_teacher_drift(
             tables,
             crack_init_delta_cutoff=crack_init_delta_cutoff,
             normalization="raw",
+            max_trajectory_length=max_trajectory_length,
         )
         for fmt in normalized_formats:
             rendered = _plot_aggregate(
@@ -464,6 +478,7 @@ def plot_latent_teacher_drift(
         "crack_init_delta_cutoff": crack_init_delta_cutoff,
         "window_start": window_start,
         "window_end": window_end,
+        "max_trajectory_length": max_trajectory_length,
         "skipped_trajectories": skipped,
         "num_trajectory_series": len(series),
     }

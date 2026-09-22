@@ -50,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="End of the post-init relative-time window for summary plot.",
     )
     parser.add_argument(
+        "--max-trajectory-length",
+        type=int,
+        default=None,
+        help="Maximum number of timesteps after crack initiation to keep.",
+    )
+    parser.add_argument(
         "--format",
         dest="formats",
         action="append",
@@ -77,6 +83,7 @@ def run_plot_latent_teacher_drift(
     window_end: float = 40.0,
     formats: list[str] | None = None,
     include_raw_diagnostic: bool = True,
+    max_trajectory_length: int | None = None,
 ) -> dict[str, object]:
     return plot_latent_teacher_drift(
         embedding_files=embedding_files,
@@ -88,6 +95,7 @@ def run_plot_latent_teacher_drift(
         window_end=window_end,
         formats=formats or ["pdf"],
         include_raw_diagnostic=include_raw_diagnostic,
+        max_trajectory_length=max_trajectory_length,
     )
 
 
@@ -103,6 +111,7 @@ def main() -> None:
         window_end=args.window_end,
         formats=args.formats,
         include_raw_diagnostic=args.include_raw_diagnostic,
+        max_trajectory_length=args.max_trajectory_length,
     )
     print("Latent teacher-drift plotting complete")
     for key, value in result.items():

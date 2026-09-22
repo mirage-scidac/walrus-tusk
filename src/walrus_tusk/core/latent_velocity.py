@@ -110,7 +110,10 @@ def _collect_velocity_series(
     align_to_crack_init: bool,
     crack_init_delta_cutoff: float,
     embedding_kind: str,
+    max_trajectory_length: int | None = None,
 ) -> tuple[list[_VelocitySeries], dict[str, list[str]]]:
+    if max_trajectory_length is not None and max_trajectory_length < 1:
+        raise ValueError("max_trajectory_length must be at least 1 when provided.")
     series: list[_VelocitySeries] = []
     skipped: dict[str, list[str]] = {}
     for table in tables:
@@ -136,6 +139,21 @@ def _collect_velocity_series(
                     skipped[table.config_id].append(trajectory_id)
                     continue
                 relative_timestep = timestep - tau
+            if max_trajectory_length is not None:
+                x = relative_timestep if align_to_crack_init else timestep
+                mask = (
+                    (x >= 0)
+                    & (x <= max_trajectory_length)
+                    & np.isfinite(x)
+                    & np.isfinite(velocity)
+                )
+                timestep = timestep[mask]
+                velocity = velocity[mask]
+                if relative_timestep is not None:
+                    relative_timestep = relative_timestep[mask]
+                if timestep.size == 0:
+                    skipped[table.config_id].append(trajectory_id)
+                    continue
             series.append(
                 _VelocitySeries(
                     config_id=table.config_id,
@@ -209,6 +227,7 @@ def _plot_velocity_grid(
     initiation_column: str | None,
     initiation_threshold: float | None,
     embedding_kind: str,
+    max_trajectory_length: int | None = None,
 ) -> tuple[Path, dict[str, list[str]]]:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -238,6 +257,22 @@ def _plot_velocity_grid(
             )
             if not len(velocity):
                 continue
+            tau = _initiation_timestep(
+                table,
+                trajectory,
+                initiation_column=initiation_column,
+                initiation_threshold=initiation_threshold,
+                embedding_kind=embedding_kind,
+            )
+            if max_trajectory_length is not None:
+                if tau is None:
+                    mask = np.arange(timestep.shape[0]) < max_trajectory_length
+                else:
+                    mask = (timestep >= tau) & (timestep <= tau + max_trajectory_length)
+                timestep = timestep[mask]
+                velocity = velocity[mask]
+                if not len(velocity):
+                    continue
             axis.plot(
                 timestep,
                 velocity,
@@ -245,13 +280,6 @@ def _plot_velocity_grid(
                 linewidth=1.4,
                 markersize=3.5,
                 label=trajectory,
-            )
-            tau = _initiation_timestep(
-                table,
-                trajectory,
-                initiation_column=initiation_column,
-                initiation_threshold=initiation_threshold,
-                embedding_kind=embedding_kind,
             )
             if tau is not None:
                 axis.axvline(tau, linestyle="--", linewidth=1.0, alpha=0.45)
@@ -417,9 +445,12 @@ def plot_latent_velocity(
     window_end: float = 40.0,
     formats: Iterable[str] = ("pdf",),
     embedding_kind: str = AUTOREGRESSIVE_KIND,
+    max_trajectory_length: int | None = None,
 ) -> dict[str, Any]:
     if max_trajectories < 1:
         raise ValueError("max_trajectories must be >= 1")
+    if max_trajectory_length is not None and max_trajectory_length < 1:
+        raise ValueError("max_trajectory_length must be at least 1 when provided.")
     if output_path is None and output_dir is None:
         raise ValueError("Either output_path or output_dir is required.")
     if (initiation_column is None) != (initiation_threshold is None):
@@ -447,6 +478,7 @@ def plot_latent_velocity(
             initiation_column=initiation_column,
             initiation_threshold=initiation_threshold,
             embedding_kind=embedding_kind,
+            max_trajectory_length=max_trajectory_length,
         )
         output_paths.append(str(rendered))
 
@@ -458,6 +490,7 @@ def plot_latent_velocity(
             align_to_crack_init=align_to_crack_init,
             crack_init_delta_cutoff=crack_init_delta_cutoff,
             embedding_kind=embedding_kind,
+            max_trajectory_length=max_trajectory_length,
         )
         for fmt in normalized_formats:
             suffix = "_since_crack_init" if align_to_crack_init else ""
@@ -501,5 +534,6 @@ def plot_latent_velocity(
         "window_start": window_start,
         "window_end": window_end,
         "embedding_kind": embedding_kind,
+        "max_trajectory_length": max_trajectory_length,
         "skipped_trajectories": skipped,
     }

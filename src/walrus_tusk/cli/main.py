@@ -415,6 +415,15 @@ def build_parser() -> argparse.ArgumentParser:
     velocity_parser.add_argument("--window-start", type=float, default=20.0)
     velocity_parser.add_argument("--window-end", type=float, default=40.0)
     velocity_parser.add_argument(
+        "--max-trajectory-length",
+        type=int,
+        default=None,
+        help=(
+            "Maximum trajectory window to keep. With --align-to-crack-init, "
+            "this is interpreted as timesteps after crack initiation."
+        ),
+    )
+    velocity_parser.add_argument(
         "--format",
         dest="formats",
         action="append",
@@ -462,6 +471,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     teacher_drift_parser.add_argument("--window-start", type=float, default=20.0)
     teacher_drift_parser.add_argument("--window-end", type=float, default=40.0)
+    teacher_drift_parser.add_argument(
+        "--max-trajectory-length",
+        type=int,
+        default=None,
+        help="Maximum number of timesteps after crack initiation to keep.",
+    )
     teacher_drift_parser.add_argument(
         "--format",
         dest="formats",
@@ -826,6 +841,7 @@ def _handle_plot_latent_velocity(args: argparse.Namespace) -> None:
         window_end=args.window_end,
         formats=args.formats,
         embedding_kind=args.embedding_kind,
+        max_trajectory_length=args.max_trajectory_length,
     )
     print("Latent velocity plotting complete")
     for key, value in result.items():
@@ -843,6 +859,7 @@ def _handle_plot_latent_teacher_drift(args: argparse.Namespace) -> None:
         window_end=args.window_end,
         formats=args.formats,
         include_raw_diagnostic=args.include_raw_diagnostic,
+        max_trajectory_length=args.max_trajectory_length,
     )
     print("Latent teacher-drift plotting complete")
     for key, value in result.items():

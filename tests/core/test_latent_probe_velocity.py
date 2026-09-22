@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from walrus_tusk.core.latent_probe import probe_latent_decodability
+from walrus_tusk.core import latent_velocity
 from walrus_tusk.core.latent_velocity import plot_latent_velocity
 
 
@@ -131,3 +132,47 @@ def test_plot_latent_velocity_renders_aligned_collection_for_three_models(
         rendered = Path(output_path)
         assert rendered.exists()
         assert rendered.read_bytes().startswith(b"%PDF")
+
+
+def test_plot_latent_velocity_caps_aligned_series_after_crack_init(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_velocity_embeddings(embeddings, config_id="M_d", scale=1.0)
+    aggregate_calls: list[dict[str, object]] = []
+    spaghetti_calls: list[dict[str, object]] = []
+
+    def fake_plot_aggregate(**kwargs):
+        aggregate_calls.append(kwargs)
+        return kwargs["output_path"]
+
+    def fake_plot_spaghetti(**kwargs):
+        spaghetti_calls.append(kwargs)
+        return kwargs["output_path"]
+
+    monkeypatch.setattr(latent_velocity, "_plot_aggregate", fake_plot_aggregate)
+    monkeypatch.setattr(latent_velocity, "_plot_spaghetti", fake_plot_spaghetti)
+    monkeypatch.setattr(
+        latent_velocity,
+        "_plot_window_summary",
+        lambda **kwargs: kwargs["output_path"],
+    )
+
+    result = plot_latent_velocity(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "velocity_plots",
+        align_to_crack_init=True,
+        max_trajectory_length=1,
+        window_start=0,
+        window_end=1,
+    )
+
+    assert result["max_trajectory_length"] == 1
+    series = aggregate_calls[0]["series"]
+    assert [item.relative_timestep.tolist() for item in series] == [
+        [0.0, 1.0],
+        [0.0, 1.0],
+    ]
+    assert [item.velocity.shape[0] for item in series] == [2, 2]
+    assert spaghetti_calls[0]["use_relative_time"] is True

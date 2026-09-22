@@ -9,6 +9,7 @@ from walrus_tusk.cli.plot_latent_teacher_drift import (
     build_parser,
     run_plot_latent_teacher_drift,
 )
+from walrus_tusk.core import latent_teacher_drift
 from walrus_tusk.core.latent_teacher_drift import plot_latent_teacher_drift
 
 
@@ -84,6 +85,51 @@ def test_plot_latent_teacher_drift_renders_outputs(tmp_path: Path) -> None:
         assert rendered.read_bytes().startswith(b"%PDF")
 
 
+def test_plot_latent_teacher_drift_caps_series_after_crack_init(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    embeddings = tmp_path / "M_d.npz"
+    _write_teacher_drift_embeddings(embeddings, config_id="M_d")
+    aggregate_calls: list[dict[str, object]] = []
+    spaghetti_calls: list[dict[str, object]] = []
+
+    def fake_plot_aggregate(**kwargs):
+        aggregate_calls.append(kwargs)
+        return kwargs["output_path"]
+
+    def fake_plot_spaghetti(**kwargs):
+        spaghetti_calls.append(kwargs)
+        return kwargs["output_path"]
+
+    monkeypatch.setattr(latent_teacher_drift, "_plot_aggregate", fake_plot_aggregate)
+    monkeypatch.setattr(latent_teacher_drift, "_plot_spaghetti", fake_plot_spaghetti)
+    monkeypatch.setattr(
+        latent_teacher_drift,
+        "_plot_window_summary",
+        lambda **kwargs: kwargs["output_path"],
+    )
+
+    result = plot_latent_teacher_drift(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        normalization="raw",
+        max_trajectory_length=1,
+        window_start=0,
+        window_end=1,
+    )
+
+    assert result["max_trajectory_length"] == 1
+    assert result["num_trajectory_series"] == 2
+    series = aggregate_calls[0]["series"]
+    assert [item.relative_timestep.tolist() for item in series] == [
+        [0.0, 1.0],
+        [0.0, 1.0],
+    ]
+    assert [item.drift.shape[0] for item in series] == [2, 2]
+    assert spaghetti_calls[0]["normalization"] == "raw"
+
+
 def test_plot_latent_teacher_drift_cli_runner(tmp_path: Path) -> None:
     embeddings = tmp_path / "M_d.npz"
     _write_teacher_drift_embeddings(embeddings, config_id="M_d")
@@ -105,6 +151,8 @@ def test_plot_latent_teacher_drift_cli_runner(tmp_path: Path) -> None:
             "--window-end",
             "1",
             "--no-raw-diagnostic",
+            "--max-trajectory-length",
+            "100",
         ]
     )
 
@@ -117,8 +165,10 @@ def test_plot_latent_teacher_drift_cli_runner(tmp_path: Path) -> None:
         window_start=args.window_start,
         window_end=args.window_end,
         include_raw_diagnostic=args.include_raw_diagnostic,
+        max_trajectory_length=args.max_trajectory_length,
     )
 
     assert result["normalization"] == "raw"
     assert result["spread"] == "minmax"
+    assert result["max_trajectory_length"] == 100
     assert len(result["raw_diagnostic_paths"]) == 0

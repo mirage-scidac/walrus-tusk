@@ -272,6 +272,8 @@ def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
             "10",
             "--window-end",
             "30",
+            "--max-trajectory-length",
+            "100",
             "--format",
             "png",
             "--no-raw-diagnostic",
@@ -290,6 +292,7 @@ def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
     assert calls["spread"] == "minmax"
     assert calls["window_start"] == 10.0
     assert calls["window_end"] == 30.0
+    assert calls["max_trajectory_length"] == 100
     assert calls["formats"] == ["png"]
     assert calls["include_raw_diagnostic"] is False
 
@@ -369,6 +372,8 @@ def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
             "5",
             "--window-end",
             "15",
+            "--max-trajectory-length",
+            "100",
             "--format",
             "png",
             "--embedding-kind",
@@ -389,6 +394,7 @@ def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
     assert calls["spread"] == "minmax"
     assert calls["window_start"] == 5.0
     assert calls["window_end"] == 15.0
+    assert calls["max_trajectory_length"] == 100
     assert calls["formats"] == ["png"]
     assert calls["embedding_kind"] == "all"
 

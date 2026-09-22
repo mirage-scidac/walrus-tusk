@@ -467,6 +467,7 @@ walrus-tusk plot-latent-velocity \
   --output-dir /path/to/latent_velocity_plots \
   --align-to-crack-init \
   --crack-init-delta-cutoff 0.02 \
+  --max-trajectory-length 100 \
   --spread std \
   --window-start 20 \
   --window-end 40
@@ -477,7 +478,8 @@ the same axes, `latent_velocity_spaghetti_since_crack_init.pdf` with one faint
 line per trajectory, and `latent_velocity_window_summary.pdf` summarizing the
 requested post-initiation window. Use `--spread minmax` for an envelope instead
 of mean ± 1 SD. The command accepts any number of embedding files, including
-three-model comparisons.
+three-model comparisons. When `--align-to-crack-init` is set,
+`--max-trajectory-length` caps the plotted window after crack initiation.
 
 Plot autoregressive latent drift from the matching teacher-forced latent state,
 aligned by crack initiation:
@@ -489,6 +491,7 @@ walrus-tusk plot-latent-teacher-drift \
   --output-dir /path/to/latent_teacher_drift \
   --crack-init-delta-cutoff 0.02 \
   --normalization teacher-step \
+  --max-trajectory-length 100 \
   --window-start 20 \
   --window-end 40
 ```
@@ -509,7 +512,8 @@ dimensions and activation scales. `--normalization teacher-norm` divides by the
 matching teacher-forced embedding norm. The default,
 `--normalization teacher-step`, divides by each trajectory's average
 teacher-forced latent step size, making cross-config comparisons less sensitive
-to embedding scale.
+to embedding scale. `--max-trajectory-length` caps the relative post-initiation
+window included in the drift curves.
 
 The bundled local demo can exercise the full workflow after running
 `examples/demo/main.sh`:

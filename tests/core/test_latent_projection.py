@@ -88,6 +88,40 @@ def _write_crack_init_embeddings(path: Path) -> None:
     )
 
 
+def _write_long_paired_embeddings(path: Path) -> None:
+    timesteps = np.asarray([4, 2, 3, 4, 2, 3, 4, 2, 3], dtype=np.int64)
+    trajectory_id = np.asarray(["a", "a", "a", "a", "a", "a", "b", "b", "b"])
+    embedding_kind = np.asarray(
+        [
+            "autoregressive",
+            "autoregressive",
+            "autoregressive",
+            "teacher_forced",
+            "teacher_forced",
+            "teacher_forced",
+            "autoregressive",
+            "autoregressive",
+            "autoregressive",
+        ]
+    )
+    embedding = np.stack(
+        [
+            np.arange(timesteps.shape[0], dtype=np.float32),
+            timesteps.astype(np.float32),
+            np.ones(timesteps.shape[0], dtype=np.float32),
+        ],
+        axis=1,
+    )
+    np.savez_compressed(
+        path,
+        embedding=embedding,
+        trajectory_id=trajectory_id,
+        timestep=timesteps,
+        embedding_kind=embedding_kind,
+        metadata_json=np.asarray(json.dumps({"config_id": "long_demo"})),
+    )
+
+
 def test_plot_latent_projection_renders_pca_colorings(tmp_path: Path) -> None:
     first = tmp_path / "first.npz"
     second = tmp_path / "second.npz"
@@ -260,6 +294,66 @@ def test_projection_fit_kind_is_independent_from_plotted_embedding_kind(
     )
 
 
+def test_plot_latent_projection_caps_each_trajectory_stream(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    embeddings = tmp_path / "long_paired.npz"
+    _write_long_paired_embeddings(embeddings)
+    rendered: list[dict[str, object]] = []
+
+    def fake_plot_projection_grid(**kwargs):
+        rendered.append(kwargs)
+        return kwargs["output_path"]
+
+    monkeypatch.setattr(
+        latent_projection,
+        "_plot_projection_grid",
+        fake_plot_projection_grid,
+    )
+
+    result = latent_projection.plot_latent_projection(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+        embedding_kind="all",
+        max_trajectory_length=2,
+    )
+
+    assert result["max_trajectory_length"] == 2
+    by_mode = {str(call["color_mode"]): call for call in rendered}
+    trajectory_table = by_mode["trajectory"]["tables"][0]
+    embedding_kind_table = by_mode["embedding_kind"]["tables"][0]
+    assert trajectory_table.timestep.tolist() == [2, 3, 2, 3, 2, 3]
+    assert embedding_kind_table.timestep.tolist() == [2, 3, 2, 3, 2, 3]
+    for table in [trajectory_table, embedding_kind_table]:
+        for trajectory in sorted(set(table.trajectory_id.tolist())):
+            for kind in sorted(set(table.embedding_kind.tolist())):
+                mask = (table.trajectory_id == trajectory) & (
+                    table.embedding_kind == kind
+                )
+                assert int(np.count_nonzero(mask)) <= 2
+    assert by_mode["trajectory"]["projections"][0].shape == (6, 2)
+
+
+def test_plot_latent_projection_rejects_invalid_max_trajectory_length(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_embeddings(embeddings, config_id="demo")
+
+    try:
+        plot_latent_projection(
+            embedding_files=[embeddings],
+            output_dir=tmp_path / "plots",
+            max_trajectory_length=0,
+        )
+    except ValueError as exc:
+        assert "max_trajectory_length" in str(exc)
+    else:
+        raise AssertionError("Expected invalid max_trajectory_length to fail")
+
+
 def test_plot_latent_projection_cli_runner_accepts_physical_column(
     tmp_path: Path,
 ) -> None:
@@ -275,10 +369,13 @@ def test_plot_latent_projection_cli_runner_accepts_physical_column(
             "--physical-column",
             "g_c_mean",
             "--no-umap",
+            "--max-trajectory-length",
+            "100",
         ]
     )
 
     assert args.physical_column == "g_c_mean"
+    assert args.max_trajectory_length == 100
     result = run_plot_latent_projection(
         embedding_files=[Path(path) for path in args.embedding_files],
         output_dir=Path(args.output_dir),
@@ -286,9 +383,11 @@ def test_plot_latent_projection_cli_runner_accepts_physical_column(
         include_umap=not args.no_umap,
         embedding_kind="all",
         projection_fit_kind="auto",
+        max_trajectory_length=args.max_trajectory_length,
     )
 
     assert result["physical_column"] == "g_c_mean"
+    assert result["max_trajectory_length"] == 100
     assert len(result["output_paths"]) == 3
 
 

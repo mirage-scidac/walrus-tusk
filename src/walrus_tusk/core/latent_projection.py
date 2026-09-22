@@ -127,6 +127,47 @@ def _filter_embedding_kind(
     )
 
 
+def _filter_max_trajectory_length(
+    table: LatentEmbeddingTable,
+    max_trajectory_length: int | None,
+) -> LatentEmbeddingTable:
+    if max_trajectory_length is None:
+        return table
+    if max_trajectory_length < 1:
+        raise ValueError("max_trajectory_length must be at least 1 when provided.")
+
+    keep = np.zeros(table.embedding.shape[0], dtype=bool)
+    groups = sorted(
+        {
+            (str(trajectory), str(kind))
+            for trajectory, kind in zip(table.trajectory_id, table.embedding_kind)
+        }
+    )
+    for trajectory, kind in groups:
+        group_indices = np.flatnonzero(
+            (table.trajectory_id == trajectory) & (table.embedding_kind == kind)
+        )
+        order = np.lexsort((group_indices, table.timestep[group_indices]))
+        capped_indices = group_indices[order[:max_trajectory_length]]
+        keep[capped_indices] = True
+
+    if np.all(keep):
+        return table
+    return LatentEmbeddingTable(
+        path=table.path,
+        config_id=table.config_id,
+        embedding=table.embedding[keep],
+        trajectory_id=table.trajectory_id[keep],
+        timestep=table.timestep[keep],
+        embedding_kind=table.embedding_kind[keep],
+        columns={
+            name: np.asarray(values)[keep]
+            for name, values in table.columns.items()
+        },
+        metadata=table.metadata,
+    )
+
+
 def _mask_for_embedding_kind(
     table: LatentEmbeddingTable,
     embedding_kind: str | None,
@@ -546,8 +587,12 @@ def plot_latent_projection(
     embedding_kind: str | None = "autoregressive",
     projection_fit_kind: str = "auto",
     crack_init_delta_cutoff: float = 0.02,
+    max_trajectory_length: int | None = None,
 ) -> dict[str, Any]:
-    all_tables = [load_latent_embedding(path) for path in embedding_files]
+    all_tables = [
+        _filter_max_trajectory_length(load_latent_embedding(path), max_trajectory_length)
+        for path in embedding_files
+    ]
     if not all_tables:
         raise ValueError("At least one embeddings file is required.")
     plotted_tables = [
@@ -678,4 +723,5 @@ def plot_latent_projection(
         "crack_init_status": (
             "rendered" if render_crack_init_plot else "skipped_missing_delta_d_max"
         ),
+        "max_trajectory_length": max_trajectory_length,
     }

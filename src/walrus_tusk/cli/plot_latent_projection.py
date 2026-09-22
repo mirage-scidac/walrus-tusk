@@ -66,6 +66,15 @@ def build_parser() -> argparse.ArgumentParser:
             "pre-crack-init and post-crack-init plots. Defaults to 0.02."
         ),
     )
+    parser.add_argument(
+        "--max-trajectory-length",
+        type=int,
+        default=None,
+        help=(
+            "Maximum number of timesteps to keep from each trajectory before "
+            "fitting and plotting projections. If omitted, full trajectories are used."
+        ),
+    )
     return parser
 
 
@@ -80,6 +89,7 @@ def run_plot_latent_projection(
     embedding_kind: str = "autoregressive",
     projection_fit_kind: str = "auto",
     crack_init_delta_cutoff: float = 0.02,
+    max_trajectory_length: int | None = None,
 ) -> dict[str, object]:
     return plot_latent_projection(
         embedding_files=embedding_files,
@@ -91,6 +101,7 @@ def run_plot_latent_projection(
         embedding_kind=embedding_kind,
         projection_fit_kind=projection_fit_kind,
         crack_init_delta_cutoff=crack_init_delta_cutoff,
+        max_trajectory_length=max_trajectory_length,
     )
 
 
@@ -106,6 +117,7 @@ def main() -> None:
         embedding_kind=args.embedding_kind,
         projection_fit_kind=args.projection_fit_kind,
         crack_init_delta_cutoff=args.crack_init_delta_cutoff,
+        max_trajectory_length=args.max_trajectory_length,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

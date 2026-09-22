@@ -284,7 +284,8 @@ Plot the visual comparison and color by the latent-space distance:
 walrus-tusk plot-latent-projection \
   /path/to/latents/config_name_teacher_forced.npz \
   --output-dir /path/to/latent_plots \
-  --format pdf
+  --format pdf \
+  --max-trajectory-length 100
 ```
 
 When both embedding kinds are present, projection plotting also writes
@@ -319,6 +320,9 @@ Two plotting options control paired latent files:
   transformed into that fitted coordinate system. The default is `auto`, which
   fits on `teacher_forced` rows when a file contains both kinds; otherwise it
   fits on all available rows.
+- `--max-trajectory-length` caps each trajectory stream before fitting and
+  plotting projections. For paired files, autoregressive and teacher-forced
+  streams are capped separately.
 
 In other words, `--embedding-kind` is a row filter for what appears in the
 figure, while `--projection-fit-kind` defines the 2D map those rows are placed

@@ -319,6 +319,15 @@ def build_parser() -> argparse.ArgumentParser:
             "pre-crack-init and post-crack-init plots. Defaults to 0.02."
         ),
     )
+    latent_plot_parser.add_argument(
+        "--max-trajectory-length",
+        type=int,
+        default=None,
+        help=(
+            "Maximum number of timesteps to keep from each trajectory before "
+            "fitting and plotting projections. If omitted, full trajectories are used."
+        ),
+    )
     latent_plot_parser.set_defaults(handler=_handle_plot_latent_projection)
 
     probe_parser = subparsers.add_parser(
@@ -776,6 +785,7 @@ def _handle_plot_latent_projection(args: argparse.Namespace) -> None:
         embedding_kind=args.embedding_kind,
         projection_fit_kind=args.projection_fit_kind,
         crack_init_delta_cutoff=args.crack_init_delta_cutoff,
+        max_trajectory_length=args.max_trajectory_length,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

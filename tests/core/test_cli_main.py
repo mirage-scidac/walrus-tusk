@@ -220,6 +220,8 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
             "teacher_forced",
             "--crack-init-delta-cutoff",
             "0.05",
+            "--max-trajectory-length",
+            "100",
         ]
     )
 
@@ -236,6 +238,7 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
     assert calls["embedding_kind"] == "autoregressive"
     assert calls["projection_fit_kind"] == "teacher_forced"
     assert calls["crack_init_delta_cutoff"] == 0.05
+    assert calls["max_trajectory_length"] == 100
 
 
 def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:

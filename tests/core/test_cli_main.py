@@ -222,6 +222,8 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
             "0.05",
             "--max-trajectory-length",
             "100",
+            "--descr",
+            "run-a",
         ]
     )
 
@@ -239,6 +241,7 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
     assert calls["projection_fit_kind"] == "teacher_forced"
     assert calls["crack_init_delta_cutoff"] == 0.05
     assert calls["max_trajectory_length"] == 100
+    assert calls["descr"] == "run-a"
 
 
 def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:

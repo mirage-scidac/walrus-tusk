@@ -576,6 +576,94 @@ def _plot_projection_grid(
     return output_path
 
 
+def _plot_manuscript_figure(
+    *,
+    table: LatentEmbeddingTable,
+    projection: np.ndarray,
+    embedding_kind: str,
+    projection_name: str,
+    crack_init_delta_cutoff: float,
+    output_path: Path,
+) -> Path | None:
+    try:
+        import matplotlib.pyplot as plt  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "matplotlib is required for latent projection plots. Install matplotlib."
+        ) from exc
+
+    mask = table.embedding_kind == embedding_kind
+    if not np.any(mask):
+        return None
+
+    points = projection[mask]
+    timestep = np.asarray(table.timestep, dtype=np.float32)[mask]
+    has_crack_init = CRACK_INIT_DELTA_COLUMN in table.columns
+    if has_crack_init:
+        crack_labels = _crack_init_labels(table, delta_cutoff=crack_init_delta_cutoff)[mask]
+    else:
+        crack_labels = np.full(points.shape[0], CRACK_INIT_PRE_LABEL, dtype="<U16")
+
+    marker_for_label = {CRACK_INIT_PRE_LABEL: "o", CRACK_INIT_POST_LABEL: "^"}
+    present_labels = [
+        label for label in (CRACK_INIT_PRE_LABEL, CRACK_INIT_POST_LABEL)
+        if np.any(crack_labels == label)
+    ]
+
+    fig, axis = plt.subplots(figsize=(6.5, 5.5))
+    scatter = None
+    for label in present_labels:
+        stage_mask = crack_labels == label
+        scatter = axis.scatter(
+            points[stage_mask, 0],
+            points[stage_mask, 1],
+            c=timestep[stage_mask],
+            cmap="viridis",
+            marker=marker_for_label[label],
+            s=40,
+            alpha=0.85,
+            linewidths=0.0,
+        )
+
+    axis.set_xlabel(f"{projection_name.upper()} 1", fontsize=14)
+    axis.set_ylabel(f"{projection_name.upper()} 2", fontsize=14)
+    axis.tick_params(axis="both", labelsize=12)
+    axis.grid(alpha=0.2, linewidth=0.6)
+
+    if scatter is not None:
+        colorbar = fig.colorbar(scatter, ax=axis)
+        colorbar.set_label("timestep", fontsize=13)
+        colorbar.ax.tick_params(labelsize=11)
+
+    if has_crack_init and present_labels:
+        legend_handles = [
+            plt.Line2D(
+                [0],
+                [0],
+                marker=marker_for_label[label],
+                linestyle="None",
+                markerfacecolor="0.35",
+                markeredgecolor="0.35",
+                markersize=10,
+            )
+            for label in present_labels
+        ]
+        fig.legend(
+            legend_handles,
+            present_labels,
+            loc="lower center",
+            bbox_to_anchor=(0.5, -0.12),
+            ncol=len(legend_handles),
+            fontsize=12,
+            frameon=False,
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
 def plot_latent_projection(
     *,
     embedding_files: Iterable[str | Path],
@@ -588,6 +676,7 @@ def plot_latent_projection(
     projection_fit_kind: str = "auto",
     crack_init_delta_cutoff: float = 0.02,
     max_trajectory_length: int | None = None,
+    descr: str | None = None,
 ) -> dict[str, Any]:
     all_tables = [
         _filter_max_trajectory_length(load_latent_embedding(path), max_trajectory_length)
@@ -709,6 +798,25 @@ def plot_latent_projection(
                 )
                 outputs.append(str(rendered))
 
+        descr_suffix = f"_{descr}" if descr else ""
+        for table, projection in zip(all_tables, projections):
+            for kind in _embedding_kinds_present([table]):
+                for fmt in normalized_formats:
+                    path = (
+                        output_root
+                        / f"latent_{projection_name}_manuscript_{kind}_{table.config_id}{descr_suffix}.{fmt}"
+                    )
+                    rendered = _plot_manuscript_figure(
+                        table=table,
+                        projection=projection,
+                        embedding_kind=kind,
+                        projection_name=projection_name,
+                        crack_init_delta_cutoff=crack_init_delta_cutoff,
+                        output_path=path,
+                    )
+                    if rendered is not None:
+                        outputs.append(str(rendered))
+
     return {
         "output_dir": str(output_root),
         "output_paths": outputs,
@@ -724,4 +832,5 @@ def plot_latent_projection(
             "rendered" if render_crack_init_plot else "skipped_missing_delta_d_max"
         ),
         "max_trajectory_length": max_trajectory_length,
+        "descr": descr,
     }

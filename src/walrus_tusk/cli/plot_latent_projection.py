@@ -75,6 +75,14 @@ def build_parser() -> argparse.ArgumentParser:
             "fitting and plotting projections. If omitted, full trajectories are used."
         ),
     )
+    parser.add_argument(
+        "--descr",
+        default=None,
+        help=(
+            "Short description appended to manuscript-ready figure filenames, "
+            "e.g. a run or dataset label."
+        ),
+    )
     return parser
 
 
@@ -90,6 +98,7 @@ def run_plot_latent_projection(
     projection_fit_kind: str = "auto",
     crack_init_delta_cutoff: float = 0.02,
     max_trajectory_length: int | None = None,
+    descr: str | None = None,
 ) -> dict[str, object]:
     return plot_latent_projection(
         embedding_files=embedding_files,
@@ -102,6 +111,7 @@ def run_plot_latent_projection(
         projection_fit_kind=projection_fit_kind,
         crack_init_delta_cutoff=crack_init_delta_cutoff,
         max_trajectory_length=max_trajectory_length,
+        descr=descr,
     )
 
 
@@ -118,6 +128,7 @@ def main() -> None:
         projection_fit_kind=args.projection_fit_kind,
         crack_init_delta_cutoff=args.crack_init_delta_cutoff,
         max_trajectory_length=args.max_trajectory_length,
+        descr=args.descr,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

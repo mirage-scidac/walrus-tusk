@@ -27,6 +27,14 @@ EMBEDDING_KIND_MARKERS = {
     "autoregressive": "o",
     "teacher_forced": "^",
 }
+EMBEDDING_KIND_COLORS = {
+    "autoregressive": "tab:blue",
+    "teacher_forced": "tab:orange",
+}
+CRACK_INIT_MARKERS = {
+    CRACK_INIT_PRE_LABEL: "o",
+    CRACK_INIT_POST_LABEL: "^",
+}
 
 
 @dataclass(frozen=True)
@@ -339,6 +347,10 @@ def _embedding_kind_marker(kind: str) -> str:
     return EMBEDDING_KIND_MARKERS.get(str(kind), "s")
 
 
+def _embedding_kind_color(kind: str) -> str:
+    return EMBEDDING_KIND_COLORS.get(str(kind), "tab:gray")
+
+
 def _embedding_kind_label(kind: str) -> str:
     return str(kind).replace("_", " ")
 
@@ -576,6 +588,59 @@ def _plot_projection_grid(
     return output_path
 
 
+def _crack_init_stage_labels(
+    table: LatentEmbeddingTable,
+    *,
+    crack_init_delta_cutoff: float,
+) -> tuple[np.ndarray, bool]:
+    has_crack_init = CRACK_INIT_DELTA_COLUMN in table.columns
+    if has_crack_init:
+        labels = _crack_init_labels(table, delta_cutoff=crack_init_delta_cutoff)
+    else:
+        labels = np.full(table.embedding.shape[0], CRACK_INIT_PRE_LABEL, dtype="<U16")
+    return labels, has_crack_init
+
+
+def _present_crack_init_labels(labels: np.ndarray) -> list[str]:
+    return [
+        label for label in (CRACK_INIT_PRE_LABEL, CRACK_INIT_POST_LABEL)
+        if np.any(labels == label)
+    ]
+
+
+def _crack_init_legend_handles(plt_module: Any, present_labels: list[str]) -> list[Any]:
+    return [
+        plt_module.Line2D(
+            [0],
+            [0],
+            marker=CRACK_INIT_MARKERS[label],
+            linestyle="None",
+            markerfacecolor="0.35",
+            markeredgecolor="0.35",
+            markersize=10,
+        )
+        for label in present_labels
+    ]
+
+
+def _add_crack_init_legend(
+    fig: Any,
+    plt_module: Any,
+    present_labels: list[str],
+) -> None:
+    if not present_labels:
+        return
+    fig.legend(
+        _crack_init_legend_handles(plt_module, present_labels),
+        present_labels,
+        loc="lower center",
+        bbox_to_anchor=(0.5, -0.12),
+        ncol=len(present_labels),
+        fontsize=12,
+        frameon=False,
+    )
+
+
 def _plot_manuscript_figure(
     *,
     table: LatentEmbeddingTable,
@@ -598,17 +663,11 @@ def _plot_manuscript_figure(
 
     points = projection[mask]
     timestep = np.asarray(table.timestep, dtype=np.float32)[mask]
-    has_crack_init = CRACK_INIT_DELTA_COLUMN in table.columns
-    if has_crack_init:
-        crack_labels = _crack_init_labels(table, delta_cutoff=crack_init_delta_cutoff)[mask]
-    else:
-        crack_labels = np.full(points.shape[0], CRACK_INIT_PRE_LABEL, dtype="<U16")
-
-    marker_for_label = {CRACK_INIT_PRE_LABEL: "o", CRACK_INIT_POST_LABEL: "^"}
-    present_labels = [
-        label for label in (CRACK_INIT_PRE_LABEL, CRACK_INIT_POST_LABEL)
-        if np.any(crack_labels == label)
-    ]
+    full_crack_labels, has_crack_init = _crack_init_stage_labels(
+        table, crack_init_delta_cutoff=crack_init_delta_cutoff
+    )
+    crack_labels = full_crack_labels[mask]
+    present_labels = _present_crack_init_labels(crack_labels)
 
     fig, axis = plt.subplots(figsize=(6.5, 5.5))
     scatter = None
@@ -619,7 +678,7 @@ def _plot_manuscript_figure(
             points[stage_mask, 1],
             c=timestep[stage_mask],
             cmap="viridis",
-            marker=marker_for_label[label],
+            marker=CRACK_INIT_MARKERS[label],
             s=40,
             alpha=0.85,
             linewidths=0.0,
@@ -635,28 +694,84 @@ def _plot_manuscript_figure(
         colorbar.set_label("timestep", fontsize=13)
         colorbar.ax.tick_params(labelsize=11)
 
-    if has_crack_init and present_labels:
-        legend_handles = [
-            plt.Line2D(
-                [0],
-                [0],
-                marker=marker_for_label[label],
-                linestyle="None",
-                markerfacecolor="0.35",
-                markeredgecolor="0.35",
-                markersize=10,
+    if has_crack_init:
+        _add_crack_init_legend(fig, plt, present_labels)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def _plot_manuscript_embedding_kind_figure(
+    *,
+    table: LatentEmbeddingTable,
+    projection: np.ndarray,
+    projection_name: str,
+    crack_init_delta_cutoff: float,
+    output_path: Path,
+) -> Path | None:
+    try:
+        import matplotlib.pyplot as plt  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "matplotlib is required for latent projection plots. Install matplotlib."
+        ) from exc
+
+    kinds_present = _embedding_kinds_present([table])
+    if len(kinds_present) < 2:
+        return None
+
+    full_crack_labels, has_crack_init = _crack_init_stage_labels(
+        table, crack_init_delta_cutoff=crack_init_delta_cutoff
+    )
+    present_labels = _present_crack_init_labels(full_crack_labels)
+    stages = present_labels or [CRACK_INIT_PRE_LABEL]
+
+    fig, axis = plt.subplots(figsize=(6.5, 5.5))
+    for kind in kinds_present:
+        kind_mask = table.embedding_kind == kind
+        for label in stages:
+            stage_mask = kind_mask & (full_crack_labels == label)
+            if not np.any(stage_mask):
+                continue
+            axis.scatter(
+                projection[stage_mask, 0],
+                projection[stage_mask, 1],
+                color=_embedding_kind_color(kind),
+                marker=CRACK_INIT_MARKERS[label],
+                s=40,
+                alpha=0.85,
+                linewidths=0.0,
             )
-            for label in present_labels
-        ]
-        fig.legend(
-            legend_handles,
-            present_labels,
-            loc="lower center",
-            bbox_to_anchor=(0.5, -0.12),
-            ncol=len(legend_handles),
-            fontsize=12,
-            frameon=False,
+
+    axis.set_xlabel(f"{projection_name.upper()} 1", fontsize=14)
+    axis.set_ylabel(f"{projection_name.upper()} 2", fontsize=14)
+    axis.tick_params(axis="both", labelsize=12)
+    axis.grid(alpha=0.2, linewidth=0.6)
+
+    kind_handles = [
+        plt.Line2D(
+            [0],
+            [0],
+            marker="o",
+            linestyle="None",
+            markerfacecolor=_embedding_kind_color(kind),
+            markeredgecolor=_embedding_kind_color(kind),
+            markersize=9,
         )
+        for kind in kinds_present
+    ]
+    axis.legend(
+        kind_handles,
+        [_embedding_kind_label(kind) for kind in kinds_present],
+        loc="best",
+        fontsize=11,
+        frameon=False,
+    )
+
+    if has_crack_init:
+        _add_crack_init_legend(fig, plt, present_labels)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight")
@@ -816,6 +931,21 @@ def plot_latent_projection(
                     )
                     if rendered is not None:
                         outputs.append(str(rendered))
+
+            for fmt in normalized_formats:
+                path = (
+                    output_root
+                    / f"latent_{projection_name}_manuscript_embedding_kind_{table.config_id}{descr_suffix}.{fmt}"
+                )
+                rendered = _plot_manuscript_embedding_kind_figure(
+                    table=table,
+                    projection=projection,
+                    projection_name=projection_name,
+                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    output_path=path,
+                )
+                if rendered is not None:
+                    outputs.append(str(rendered))
 
     return {
         "output_dir": str(output_root),

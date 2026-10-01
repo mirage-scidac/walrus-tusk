@@ -16,6 +16,7 @@ from walrus_tusk.core.latent_projection import (
     _embedding_kind_label,
     _pca_2d,
     _plot_manuscript_figure,
+    _plot_manuscript_embedding_kind_figure,
     load_latent_embedding,
     plot_latent_projection,
 )
@@ -174,6 +175,7 @@ def test_plot_latent_projection_renders_embedding_kind_coloring(
         "latent_pca_paired_latent_l2.pdf",
         "latent_pca_manuscript_autoregressive_teacher_demo.pdf",
         "latent_pca_manuscript_teacher_forced_teacher_demo.pdf",
+        "latent_pca_manuscript_embedding_kind_teacher_demo.pdf",
     }
 
 
@@ -208,6 +210,7 @@ def test_plot_latent_projection_can_filter_to_autoregressive_rows(
         "latent_pca_paired_latent_l2.pdf",
         "latent_pca_manuscript_autoregressive_teacher_demo.pdf",
         "latent_pca_manuscript_teacher_forced_teacher_demo.pdf",
+        "latent_pca_manuscript_embedding_kind_teacher_demo.pdf",
     }
 
 
@@ -416,6 +419,7 @@ def test_plot_latent_projection_renders_manuscript_figures_with_descr(
     output_names = {Path(path).name for path in result["output_paths"]}
     assert "latent_pca_manuscript_autoregressive_teacher_demo_run-a.pdf" in output_names
     assert "latent_pca_manuscript_teacher_forced_teacher_demo_run-a.pdf" in output_names
+    assert "latent_pca_manuscript_embedding_kind_teacher_demo_run-a.pdf" in output_names
     assert result["descr"] == "run-a"
 
 
@@ -457,6 +461,47 @@ def test_plot_manuscript_figure_returns_none_for_absent_embedding_kind(
         projection_name="pca",
         crack_init_delta_cutoff=0.02,
         output_path=tmp_path / "manuscript.png",
+    )
+
+    assert rendered is None
+
+
+def test_plot_manuscript_embedding_kind_figure_colors_by_kind_marks_crack_stage(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "teacher_forced.npz"
+    _write_teacher_forced_embeddings(embeddings)
+    table = load_latent_embedding(embeddings)
+    projection = _pca_2d(table.embedding)
+    output_path = tmp_path / "manuscript_embedding_kind.png"
+
+    rendered = _plot_manuscript_embedding_kind_figure(
+        table=table,
+        projection=projection,
+        projection_name="pca",
+        crack_init_delta_cutoff=0.02,
+        output_path=output_path,
+    )
+
+    assert rendered == output_path
+    assert output_path.exists()
+    assert output_path.read_bytes().startswith(b"\x89PNG")
+
+
+def test_plot_manuscript_embedding_kind_figure_returns_none_for_single_kind(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_embeddings(embeddings, config_id="demo")
+    table = load_latent_embedding(embeddings)
+    projection = _pca_2d(table.embedding)
+
+    rendered = _plot_manuscript_embedding_kind_figure(
+        table=table,
+        projection=projection,
+        projection_name="pca",
+        crack_init_delta_cutoff=0.02,
+        output_path=tmp_path / "manuscript_embedding_kind.png",
     )
 
     assert rendered is None

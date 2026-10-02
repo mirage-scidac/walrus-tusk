@@ -4,6 +4,7 @@ from .cache import CacheLayout, default_cache_layout
 from .config import ResolvedExperimentConfig, load_experiment_config
 from .dataset_selector import DatasetSelector, HDF5Layout, PredictionSample
 from .dump_discovery import _latest_prediction_dump, _latest_walrus_prediction_dump, _matching_reference_dump
+from .pushforward_trainer import PushforwardTrainer
 from .rendering import RenderedWalrusConfig, render_walrus_config
 from .rollout_runner import rollout, run_rollout_from_checkpoint
 from .rollout_visualization import (
@@ -26,6 +27,7 @@ __all__ = [
     "FieldSchema",
     "HDF5Layout",
     "PredictionSample",
+    "PushforwardTrainer",
     "RenderedWalrusConfig",
     "ResolvedExperimentConfig",
     "SplitLimitedMixedWellDataModule",

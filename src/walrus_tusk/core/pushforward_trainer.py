@@ -46,10 +46,6 @@ def _normalize_steps_spec(spec: Any, name: str) -> StepsSpec:
     return lo if lo == hi else (lo, hi)
 
 
-def _normalize_optional_steps_spec(spec: Any, name: str) -> StepsSpec | None:
-    return None if spec is None else _normalize_steps_spec(spec, name)
-
-
 def _sample_steps(spec: StepsSpec) -> int:
     if isinstance(spec, int):
         return spec
@@ -58,50 +54,42 @@ def _sample_steps(spec: StepsSpec) -> int:
 
 
 class PushforwardTrainer(Trainer):
-    """Trainer adding two independent, composable training-time augmentations
-    on top of Walrus's normal (teacher-forced) training forward pass:
+    """Trainer that replaces the trailing ``pushforward_steps`` frames of the
+    training context with the model's own chained, detached predictions before
+    the normal (teacher-forced) training forward pass.
 
-    - ``context_steps``: how many of the dataset-provided context frames to
-      actually use this batch (a random per-batch truncation, if given a
-      range). This does *not* touch ``n_steps_input``/the dataset - it is a
-      runtime sub-selection of whatever window the dataloader hands over.
-    - ``pushforward_steps``: how many of the (possibly truncated) context's
-      trailing frames to replace with the model's own chained, detached
-      predictions (the "pushforward trick": Brandstetter, Worrall & Welling,
-      ICLR 2022). The pseudo-observations are generated under
-      ``torch.no_grad()``, so gradients flow only through the real training
-      forward pass, never through the generator chain.
+    This is the "pushforward trick" (Brandstetter, Worrall & Welling, ICLR
+    2022): the pseudo-observations are generated under ``torch.no_grad()``, so
+    gradients flow only through the real training forward pass, never through
+    the generator chain.
 
-    Both accept either a fixed int or a ``(min, max)`` range, in which case a
-    fresh value is sampled uniformly per batch.
+    ``pushforward_steps`` accepts either a fixed int or a ``(min, max)``
+    range, in which case a fresh value ``K`` is sampled uniformly per batch.
 
     Given a sample with ``n_steps_input`` ground-truth context frames
     ``s1..sN`` (``batch["input_fields"]``) and one held-out frame ``s(N+1)``
-    (``batch["output_fields"]``):
+    (``batch["output_fields"]``), with ``pushforward_steps`` sampling ``K``:
 
-    1. If ``context_steps`` is set, sample an effective length ``C <= N``
-       and truncate the context to ``s1..sC``. The target becomes ``s(C+1)``
-       - still a true frame, taken from the original (untruncated) sample,
-       so this is a smaller but still fully-supervised one-step-ahead task.
-       If ``context_steps`` is unset, ``C = N`` and the target is the
-       dataset's own ``output_fields = s(N+1)``.
-    2. If ``pushforward_steps`` is enabled, sample ``K <= C - 1`` and seed a
-       running context with the first ``C - K`` true frames. Run the model
-       (``train=False``, the existing eval-mode rollout path) on that
-       context to predict the next frame, append the prediction, and repeat
-       ``K`` times - each generation call sees one more (now partly
-       self-generated) frame of context than the last.
-    3. The resulting ``C``-frame window (``C - K`` true frames followed by
-       ``K`` chained predictions) is run through the normal training
-       forward/backward pass, against the target from step 1. That target
-       was never part of any forward pass's input, so the supervision at the
-       final (causal) position is a genuine forecast, not circular.
+    1. Seeds a running context with the first ``N - K`` true frames
+       ``s1..s(N-K)``.
+    2. Runs the model (``train=False``, i.e. the existing eval-mode rollout
+       path) on that context to predict the next frame, appends the
+       prediction to the context, and repeats ``K`` times total - each
+       generation call sees one more (now partly self-generated) frame of
+       context than the last.
+    3. The resulting ``N``-frame window ``[s1..s(N-K), p(N-K+1)..pN]`` (the
+       first ``N - K`` frames true, the last ``K`` frames chained
+       predictions) is run through the normal training forward/backward
+       pass. The target stays ``output_fields = s(N+1)``, which was never
+       part of any forward pass's input, so the supervision at the final
+       (causal) position is a genuine forecast, not circular.
 
-    ``pushforward_steps = 1`` (the default, when enabled) is the original
-    single-frame pushforward. ``pushforward_steps = 2`` with ``N = 8``
-    matches the "6gt + 2 predictions" extension discussed for this model. No
-    change to ``n_steps_input``/``n_steps_output`` or the dataset is needed
-    for either knob - both operate purely on the batch already provided.
+    ``K = 1`` (the default, when enabled) is the original single-frame
+    pushforward: context ``s1..s(N-1)`` predicts ``sN``. ``K = 2`` with
+    ``N = 8`` matches the "6gt + 2 predictions" extension discussed for this
+    model. No change to ``n_steps_input``/``n_steps_output`` or the dataset
+    is needed for any ``K < N`` - the extra predicted frames replace earlier
+    *context* positions, never the held-out target.
 
     Note: with Walrus's dense per-position causal training loss, each of the
     ``K`` positions immediately preceding a newly-introduced pseudo-frame has
@@ -117,7 +105,6 @@ class PushforwardTrainer(Trainer):
         pushforward_enabled: bool = False,
         pushforward_rate: float = 1.0,
         pushforward_steps: StepsSpec = 1,
-        context_steps: StepsSpec | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -126,36 +113,17 @@ class PushforwardTrainer(Trainer):
         self.pushforward_steps = _normalize_steps_spec(
             pushforward_steps, "pushforward_steps"
         )
-        self.context_steps = _normalize_optional_steps_spec(
-            context_steps, "context_steps"
-        )
 
     @staticmethod
     def _next_true_frame(batch: dict, idx: int) -> torch.Tensor:
         """The true frame immediately after position ``idx`` (0-indexed) of the
-        original, untruncated ``batch["input_fields"]`` - whether it's still
-        inside ``input_fields`` or is the held-out ``output_fields``."""
+        original ``batch["input_fields"]`` - whether it's still inside
+        ``input_fields`` or is the held-out ``output_fields``."""
         input_fields = batch["input_fields"]
         n = input_fields.shape[1]
         if idx < n:
             return input_fields[:, idx : idx + 1, ...]
         return batch["output_fields"]
-
-    def _apply_context_truncation(self, batch: dict) -> dict:
-        """Return a copy of ``batch`` restricted to a (possibly randomly sampled)
-        shorter leading context, with the target recomputed to the true frame
-        that now immediately follows it."""
-        assert self.context_steps is not None
-        input_fields = batch["input_fields"]
-        n = input_fields.shape[1]
-        effective_n = max(1, min(_sample_steps(self.context_steps), n))
-        if effective_n == n:
-            return batch
-
-        augmented = dict(batch)
-        augmented["input_fields"] = input_fields[:, :effective_n, ...]
-        augmented["output_fields"] = self._next_true_frame(batch, effective_n)
-        return augmented
 
     def _apply_pushforward(
         self, model: torch.nn.Module, batch: dict, formatter
@@ -218,14 +186,13 @@ class PushforwardTrainer(Trainer):
         train: bool = True,
         fake_pass: bool = False,
     ):
-        if train and not fake_pass:
-            if self.context_steps is not None:
-                batch = self._apply_context_truncation(batch)
-            if (
-                self.pushforward_enabled
-                and torch.rand(()).item() < self.pushforward_rate
-            ):
-                batch = self._apply_pushforward(model, batch, formatter)
+        if (
+            train
+            and self.pushforward_enabled
+            and not fake_pass
+            and torch.rand(()).item() < self.pushforward_rate
+        ):
+            batch = self._apply_pushforward(model, batch, formatter)
         return super().rollout_model(
             model, batch, formatter, train=train, fake_pass=fake_pass
         )

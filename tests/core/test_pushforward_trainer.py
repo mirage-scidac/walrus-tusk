@@ -6,7 +6,6 @@ from walrus.trainer.training import Trainer
 
 from walrus_tusk.core.pushforward_trainer import (
     PushforwardTrainer,
-    _normalize_optional_steps_spec,
     _normalize_steps_spec,
 )
 
@@ -15,13 +14,11 @@ def _make_trainer(
     pushforward_enabled: bool = True,
     pushforward_rate: float = 1.0,
     pushforward_steps=1,
-    context_steps=None,
 ) -> PushforwardTrainer:
     trainer = PushforwardTrainer.__new__(PushforwardTrainer)
     trainer.pushforward_enabled = pushforward_enabled
     trainer.pushforward_rate = pushforward_rate
     trainer.pushforward_steps = pushforward_steps
-    trainer.context_steps = context_steps
     return trainer
 
 
@@ -52,18 +49,11 @@ def test_normalize_steps_spec_rejects_wrong_length_sequence() -> None:
         _normalize_steps_spec([1, 2, 3], "x")
 
 
-def test_normalize_optional_steps_spec_passes_through_none() -> None:
-    assert _normalize_optional_steps_spec(None, "x") is None
-
-
-def test_init_normalizes_steps_specs() -> None:
+def test_init_normalizes_steps_spec() -> None:
     instance = PushforwardTrainer.__new__(PushforwardTrainer)
     with patch.object(Trainer, "__init__", lambda self, *a, **k: None):
-        PushforwardTrainer.__init__(
-            instance, pushforward_steps=[1, 3], context_steps=(4, 4)
-        )
+        PushforwardTrainer.__init__(instance, pushforward_steps=[1, 3])
     assert instance.pushforward_steps == (1, 3)
-    assert instance.context_steps == 4  # degenerate range collapsed to int
 
 
 def test_init_rejects_non_positive_pushforward_steps() -> None:
@@ -223,64 +213,6 @@ def test_apply_pushforward_steps_range_samples_within_bounds() -> None:
 
     assert seen_gen_call_counts.issubset({1, 2, 3})
     assert len(seen_gen_call_counts) > 1  # actually varies across calls
-
-
-def test_apply_context_truncation_recomputes_target_from_true_frame() -> None:
-    trainer = _make_trainer(context_steps=4)
-    input_fields = torch.arange(8 * 2.0).reshape(1, 8, 2)
-    output_fields = torch.full((1, 1, 2), 99.0)
-    batch = {"input_fields": input_fields, "output_fields": output_fields, "metadata": "m"}
-
-    augmented = trainer._apply_context_truncation(batch)
-
-    assert torch.equal(augmented["input_fields"], input_fields[:, :4, ...])
-    # New target is the true frame right after the truncated window (s5),
-    # not the dataset's original held-out output_fields (s9).
-    assert torch.equal(augmented["output_fields"], input_fields[:, 4:5, ...])
-    assert augmented["metadata"] == "m"
-
-
-def test_apply_context_truncation_noop_when_full_length_sampled() -> None:
-    trainer = _make_trainer(context_steps=8)
-    batch = {
-        "input_fields": torch.zeros(1, 8, 2),
-        "output_fields": torch.zeros(1, 1, 2),
-    }
-
-    augmented = trainer._apply_context_truncation(batch)
-
-    assert augmented is batch
-
-
-def test_rollout_model_composes_context_truncation_then_pushforward() -> None:
-    trainer = _make_trainer(
-        pushforward_enabled=True, pushforward_rate=1.0, pushforward_steps=1, context_steps=4
-    )
-    input_fields = torch.arange(8 * 2.0).reshape(1, 8, 2)
-    batch = {"input_fields": input_fields, "output_fields": torch.full((1, 1, 2), 99.0)}
-    pseudo_frame = torch.full((1, 1, 2), -1.0)
-    seen_batches = []
-
-    def fake_rollout_model(self, model_, batch_, formatter_, train=True, fake_pass=False):
-        seen_batches.append((dict(batch_), train))
-        if not train:
-            return pseudo_frame, None
-        return "pred", "ref"
-
-    model = torch.nn.Module()
-    with patch.object(Trainer, "rollout_model", fake_rollout_model):
-        result = trainer.rollout_model(model, batch, formatter=None, train=True)
-
-    assert result == ("pred", "ref")
-    (gen_batch, gen_train), (train_batch, train_train) = seen_batches
-    assert gen_train is False
-    assert train_train is True
-    # Context truncated to s1..s3 (4-1 for the single pushforward step), predicting p4.
-    assert torch.equal(gen_batch["input_fields"], input_fields[:, :3, ...])
-    # Final training window: s1..s3 (true) + p4, target = s5 (true frame after truncation).
-    expected_train_input = torch.cat([input_fields[:, :3, ...], pseudo_frame], dim=1)
-    assert torch.equal(train_batch["input_fields"], expected_train_input)
-    assert torch.equal(train_batch["output_fields"], input_fields[:, 4:5, ...])
 
 
 def test_rollout_model_skips_augmentation_when_disabled() -> None:

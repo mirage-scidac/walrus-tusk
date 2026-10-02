@@ -683,6 +683,88 @@ from an older `step_N` checkpoint as a fresh fine-tune, set
 `resume_checkpoint_path` to that checkpoint directory and
 `prioritize_resume: false`.
 
+## Autoregressive (pushforward) training
+
+Walrus is normally trained with full teacher forcing: every context frame fed
+to the model during training is ground truth, even though at inference the
+model has to condition on its own earlier predictions once it starts rolling
+out autoregressively. `PushforwardTrainer`
+(`walrus_tusk.core.pushforward_trainer`) narrows that train/inference gap by
+replacing the trailing frames of the training context with the model's own
+chained, detached predictions before the normal training forward/backward
+pass runs — the "pushforward trick" (Brandstetter, Worrall & Welling,
+*Message Passing Neural PDE Solvers*, ICLR 2022).
+
+Mechanically, for a sample with `n_steps_input` ground-truth frames `s1..sN`
+and a held-out target `s(N+1)`:
+
+1. Seed a context with the first `N - K` true frames.
+2. Run the model (`torch.no_grad()`, eval mode) on that context to predict
+   the next frame, append it to the context, and repeat `K` times total —
+   each step sees one more (now partly self-generated) frame of context than
+   the last.
+3. Run the normal training forward/backward pass on the resulting `N`-frame
+   window (`N - K` true frames followed by `K` chained predictions), against
+   the unchanged true target `s(N+1)`.
+
+Because the generator chain runs under `torch.no_grad()`, gradients flow only
+through the final training forward pass — the memory/compute cost is the same
+single-window backward pass as ordinary training, plus `K` cheap extra
+forward passes.
+
+This lives entirely in `walrus-tusk`: it subclasses `walrus.trainer.Trainer`
+and overrides only `rollout_model`, reusing Walrus's own (already-correct)
+eval-mode rollout logic to generate the pseudo-frames. No changes to the
+`walrus` package or to the dataset/`n_steps_input` are required.
+
+### Enabling it
+
+Point the trainer `_target_` at `PushforwardTrainer` via `walrus_overrides`
+in your experiment YAML, alongside the pushforward knobs:
+
+```yaml
+walrus_overrides:
+  trainer:
+    _target_: walrus_tusk.core.pushforward_trainer.PushforwardTrainer
+    pushforward_enabled: true
+    pushforward_rate: 1.0       # probability per batch that pushforward is applied
+    pushforward_steps: 1        # number of trailing context frames replaced with chained predictions
+```
+
+`pushforward_steps` accepts either a fixed int or a `[min, max]` range, in
+which case a fresh value is sampled uniformly per batch:
+
+```yaml
+    pushforward_steps: [1, 3]
+```
+
+`pushforward_steps: 1` (with `n_steps_input: 8`) is the original single-frame
+pushforward: a 7-true-frame context predicts the 8th frame, which then stands
+in for that context position. `pushforward_steps: 2` matches a "6 true frames
++ 2 chained predictions" scheme. Any `K < n_steps_input` works without
+changing `n_steps_input`/`n_steps_output` or the dataset — the extra
+predicted frames replace earlier *context* positions, never the held-out
+training target, so the final-position supervision is always a genuine
+forecast, never circular.
+
+### Known trade-off
+
+Walrus's normal training loss is dense: a single forward pass already
+supervises every context-length prefix of the window (length 2 through
+`n_steps_input`) simultaneously, because of causal time-attention. With
+pushforward enabled, the position immediately preceding each newly-introduced
+pseudo-frame has that pseudo-frame itself as its target (the model matching
+its own earlier guess) rather than the true frame — a minor redundant loss
+term per pushforward step. This is accepted as-is for now; see
+[`walrus_tusk/core/pushforward_trainer.py`](./src/walrus_tusk/core/pushforward_trainer.py)
+for the full design notes.
+
+Run the unit tests for this feature with:
+
+```bash
+conda run -n walrus-tusk python -m pytest -q tests/core/test_pushforward_trainer.py
+```
+
 ## Design note
 
 Keep domain-specific code (data converters, field schemas, derived loss/metric implementations, and example notebooks) in separate repositories or packages that depend on `walrus-tusk`. That separation keeps the adapter small and reusable across different research projects.

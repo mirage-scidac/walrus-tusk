@@ -179,6 +179,30 @@ def test_plot_latent_projection_renders_embedding_kind_coloring(
     }
 
 
+def test_plot_latent_projection_renders_manuscript_grid(tmp_path: Path) -> None:
+    files = []
+    for config_id in ("M_d", "M_du", "M_dH"):
+        path = tmp_path / f"{config_id}.npz"
+        _write_teacher_forced_embeddings(path)
+        with np.load(path) as payload:
+            data = dict(payload)
+        data["metadata_json"] = np.asarray(json.dumps({"config_id": config_id}))
+        data["delta_d_max"] = np.asarray([0.0, 0.03, 0.0, 0.03], dtype=np.float32)
+        np.savez_compressed(path, **data)
+        files.append(path)
+
+    result = plot_latent_projection(
+        embedding_files=files,
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+        descr="demo",
+    )
+
+    grid = tmp_path / "plots" / "latent_pca_manuscript_grid_demo.pdf"
+    assert str(grid) in result["output_paths"]
+    assert grid.read_bytes().startswith(b"%PDF")
+
+
 def test_embedding_kind_marker_and_label_mapping() -> None:
     assert _embedding_kind_marker("autoregressive") == "o"
     assert _embedding_kind_marker("teacher_forced") == "^"

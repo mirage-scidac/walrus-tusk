@@ -779,6 +779,180 @@ def _plot_manuscript_embedding_kind_figure(
     return output_path
 
 
+MANUSCRIPT_MODEL_LABELS = {
+    "M_d": r"$M_{\phi}$",
+    "M_phi": r"$M_{\phi}$",
+    "M_du": r"$M_{\phi \boldsymbol{u}}$",
+    "M_phiu": r"$M_{\phi \boldsymbol{u}}$",
+    "M_dH": r"$M_{\phi \mathcal{H}}$",
+    "M_dh": r"$M_{\phi \mathcal{H}}$",
+    "M_phiH": r"$M_{\phi \mathcal{H}}$",
+}
+MANUSCRIPT_GRID_ROW_LABELS = (
+    "Autoregressive",
+    "Teacher-forced",
+    "Overlay",
+)
+
+
+def _manuscript_model_label(config_id: str) -> str:
+    return MANUSCRIPT_MODEL_LABELS.get(config_id, config_id.replace("_", r"\_"))
+
+
+def _plot_manuscript_grid_figure(
+    *,
+    tables: list[LatentEmbeddingTable],
+    projections: list[np.ndarray],
+    projection_name: str,
+    crack_init_delta_cutoff: float,
+    output_path: Path,
+) -> Path | None:
+    """Rows: autoregressive, teacher-forced, overlay. Columns: one per table."""
+    try:
+        import matplotlib.pyplot as plt  # type: ignore
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "matplotlib is required for latent projection plots. Install matplotlib."
+        ) from exc
+
+    row_kinds = ("autoregressive", "teacher_forced")
+    if not all(
+        np.any(table.embedding_kind == kind) for table in tables for kind in row_kinds
+    ):
+        return None
+
+    stage_labels = []
+    has_crack_init = False
+    for table in tables:
+        labels, table_has_crack_init = _crack_init_stage_labels(
+            table, crack_init_delta_cutoff=crack_init_delta_cutoff
+        )
+        stage_labels.append(labels)
+        has_crack_init = has_crack_init or table_has_crack_init
+    present_labels = _present_crack_init_labels(np.concatenate(stage_labels))
+    stages = present_labels or [CRACK_INIT_PRE_LABEL]
+
+    timestep_mask = [
+        np.isin(table.embedding_kind, row_kinds) for table in tables
+    ]
+    vmin, vmax = _numeric_range(
+        [
+            np.asarray(table.timestep, dtype=np.float32)[mask]
+            for table, mask in zip(tables, timestep_mask)
+        ]
+    )
+
+    ncols = len(tables)
+    fig, axes = plt.subplots(
+        nrows=3,
+        ncols=ncols,
+        figsize=(4.2 * ncols + 1.4, 12.0),
+        sharex="all",
+        sharey="all",
+        squeeze=False,
+        constrained_layout=True,
+    )
+
+    scatter = None
+    for col, (table, projection, labels) in enumerate(
+        zip(tables, projections, stage_labels)
+    ):
+        timestep = np.asarray(table.timestep, dtype=np.float32)
+        for row, kind in enumerate(row_kinds):
+            axis = axes[row, col]
+            kind_mask = table.embedding_kind == kind
+            for label in stages:
+                stage_mask = kind_mask & (labels == label)
+                if not np.any(stage_mask):
+                    continue
+                scatter = axis.scatter(
+                    projection[stage_mask, 0],
+                    projection[stage_mask, 1],
+                    c=timestep[stage_mask],
+                    cmap="viridis",
+                    vmin=vmin,
+                    vmax=vmax,
+                    marker=CRACK_INIT_MARKERS[label],
+                    s=40,
+                    alpha=0.85,
+                    linewidths=0.0,
+                )
+
+        overlay_axis = axes[2, col]
+        for kind in row_kinds:
+            kind_mask = table.embedding_kind == kind
+            for label in stages:
+                stage_mask = kind_mask & (labels == label)
+                if not np.any(stage_mask):
+                    continue
+                overlay_axis.scatter(
+                    projection[stage_mask, 0],
+                    projection[stage_mask, 1],
+                    color=_embedding_kind_color(kind),
+                    marker=CRACK_INIT_MARKERS[label],
+                    s=40,
+                    alpha=0.85,
+                    linewidths=0.0,
+                )
+        kind_handles = [
+            plt.Line2D(
+                [0],
+                [0],
+                marker="o",
+                linestyle="None",
+                markerfacecolor=_embedding_kind_color(kind),
+                markeredgecolor=_embedding_kind_color(kind),
+                markersize=12,
+            )
+            for kind in row_kinds
+        ]
+        overlay_axis.legend(
+            kind_handles,
+            [_embedding_kind_label(kind) for kind in row_kinds],
+            loc="best",
+            fontsize=15,
+            frameon=False,
+        )
+
+        axes[0, col].set_title(_manuscript_model_label(table.config_id), fontsize=22)
+
+    for row in range(3):
+        for col in range(ncols):
+            axis = axes[row, col]
+            axis.tick_params(axis="both", labelsize=15)
+            axis.grid(alpha=0.2, linewidth=0.6)
+            if row == 2:
+                axis.set_xlabel(f"{projection_name.upper()} 1", fontsize=18)
+            if col == 0:
+                axis.set_ylabel(
+                    f"{MANUSCRIPT_GRID_ROW_LABELS[row]}\n{projection_name.upper()} 2",
+                    fontsize=18,
+                )
+            axis.label_outer()
+
+    if scatter is not None:
+        colorbar = fig.colorbar(scatter, ax=axes[:2, :].ravel().tolist(), shrink=0.9)
+        colorbar.set_label("timestep", fontsize=18)
+        colorbar.ax.tick_params(labelsize=15)
+
+    if has_crack_init and present_labels:
+        fig.legend(
+            _crack_init_legend_handles(plt, present_labels),
+            present_labels,
+            loc="lower center",
+            bbox_to_anchor=(0.5, -0.065),
+            ncol=len(present_labels),
+            fontsize=17,
+            markerscale=1.3,
+            frameon=False,
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
 def plot_latent_projection(
     *,
     embedding_files: Iterable[str | Path],
@@ -940,6 +1114,22 @@ def plot_latent_projection(
                 rendered = _plot_manuscript_embedding_kind_figure(
                     table=table,
                     projection=projection,
+                    projection_name=projection_name,
+                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    output_path=path,
+                )
+                if rendered is not None:
+                    outputs.append(str(rendered))
+
+        if len(all_tables) > 1:
+            for fmt in normalized_formats:
+                path = (
+                    output_root
+                    / f"latent_{projection_name}_manuscript_grid{descr_suffix}.{fmt}"
+                )
+                rendered = _plot_manuscript_grid_figure(
+                    tables=all_tables,
+                    projections=projections,
                     projection_name=projection_name,
                     crack_init_delta_cutoff=crack_init_delta_cutoff,
                     output_path=path,

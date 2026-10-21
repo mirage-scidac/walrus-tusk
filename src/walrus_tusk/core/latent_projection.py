@@ -847,7 +847,7 @@ def _plot_manuscript_grid_figure(
         nrows=3,
         ncols=ncols,
         figsize=(4.2 * ncols + 1.4, 12.0),
-        sharex="all",
+        sharex="col",
         sharey="all",
         squeeze=False,
         constrained_layout=True,

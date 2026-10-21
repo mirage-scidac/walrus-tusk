@@ -876,6 +876,7 @@ def _plot_manuscript_grid_figure(
                     s=40,
                     alpha=0.85,
                     linewidths=0.0,
+                    rasterized=True,
                 )
 
         overlay_axis = axes[2, col]
@@ -893,6 +894,7 @@ def _plot_manuscript_grid_figure(
                     s=40,
                     alpha=0.85,
                     linewidths=0.0,
+                    rasterized=True,
                 )
         kind_handles = [
             plt.Line2D(
@@ -948,7 +950,7 @@ def _plot_manuscript_grid_figure(
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
+    fig.savefig(output_path, bbox_inches="tight", dpi=300)
     plt.close(fig)
     return output_path
 

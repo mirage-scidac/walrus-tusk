@@ -779,24 +779,11 @@ def _plot_manuscript_embedding_kind_figure(
     return output_path
 
 
-MANUSCRIPT_MODEL_LABELS = {
-    "M_d": r"$M_{\phi}$",
-    "M_phi": r"$M_{\phi}$",
-    "M_du": r"$M_{\phi \boldsymbol{u}}$",
-    "M_phiu": r"$M_{\phi \boldsymbol{u}}$",
-    "M_dH": r"$M_{\phi \mathcal{H}}$",
-    "M_dh": r"$M_{\phi \mathcal{H}}$",
-    "M_phiH": r"$M_{\phi \mathcal{H}}$",
-}
 MANUSCRIPT_GRID_ROW_LABELS = (
     "Autoregressive",
     "Teacher-forced",
     "Overlay",
 )
-
-
-def _manuscript_model_label(config_id: str) -> str:
-    return MANUSCRIPT_MODEL_LABELS.get(config_id, config_id.replace("_", r"\_"))
 
 
 def _plot_manuscript_grid_figure(
@@ -915,8 +902,6 @@ def _plot_manuscript_grid_figure(
             fontsize=15,
             frameon=False,
         )
-
-        axes[0, col].set_title(_manuscript_model_label(table.config_id), fontsize=22)
 
     for row in range(3):
         for col in range(ncols):

@@ -36,10 +36,8 @@ CRACK_INIT_MARKERS = {
     CRACK_INIT_PRE_LABEL: "o",
     CRACK_INIT_POST_LABEL: "^",
 }
-CRACK_INIT_LINESTYLES = {
-    CRACK_INIT_PRE_LABEL: "--",
-    CRACK_INIT_POST_LABEL: "-",
-}
+HIGHLIGHT_CRACK_INIT_MARKER = "*"
+HIGHLIGHT_CRACK_INIT_LABEL = "crack init"
 HIGHLIGHT_TIMESTEP_COLOR = "black"
 HIGHLIGHT_KIND_COLORS = {
     "autoregressive": "#08306b",
@@ -618,20 +616,13 @@ def _present_crack_init_labels(labels: np.ndarray) -> list[str]:
     ]
 
 
-def _crack_init_legend_handles(
-    plt_module: Any,
-    present_labels: list[str],
-    *,
-    with_lines: bool = False,
-) -> list[Any]:
+def _crack_init_legend_handles(plt_module: Any, present_labels: list[str]) -> list[Any]:
     return [
         plt_module.Line2D(
             [0],
             [0],
             marker=CRACK_INIT_MARKERS[label],
-            linestyle=CRACK_INIT_LINESTYLES[label] if with_lines else "None",
-            color="0.35",
-            linewidth=2.0,
+            linestyle="None",
             markerfacecolor="0.35",
             markeredgecolor="0.35",
             markersize=10,
@@ -640,21 +631,48 @@ def _crack_init_legend_handles(
     ]
 
 
+def _crack_init_legend_entries(
+    plt_module: Any,
+    present_labels: list[str],
+    *,
+    highlight: bool = False,
+) -> tuple[list[Any], list[str]]:
+    handles = _crack_init_legend_handles(plt_module, present_labels)
+    labels = list(present_labels)
+    if highlight:
+        handles.append(
+            plt_module.Line2D(
+                [0],
+                [0],
+                marker=HIGHLIGHT_CRACK_INIT_MARKER,
+                linestyle="None",
+                markerfacecolor=HIGHLIGHT_TIMESTEP_COLOR,
+                markeredgecolor="white",
+                markersize=14,
+            )
+        )
+        labels.append(HIGHLIGHT_CRACK_INIT_LABEL)
+    return handles, labels
+
+
 def _add_crack_init_legend(
     fig: Any,
     plt_module: Any,
     present_labels: list[str],
     *,
-    with_lines: bool = False,
+    highlight: bool = False,
 ) -> None:
     if not present_labels:
         return
+    handles, labels = _crack_init_legend_entries(
+        plt_module, present_labels, highlight=highlight
+    )
     fig.legend(
-        _crack_init_legend_handles(plt_module, present_labels, with_lines=with_lines),
-        present_labels,
+        handles,
+        labels,
         loc="lower center",
         bbox_to_anchor=(0.5, -0.12),
-        ncol=len(present_labels),
+        ncol=len(labels),
         fontsize=12,
         frameon=False,
     )
@@ -701,7 +719,7 @@ def _draw_highlight_curve(
     embedding_kind: str,
     color: str,
 ) -> None:
-    """Draw one trajectory as a curve: dashed pre-crack-init, solid post."""
+    """Draw one trajectory as a curve with a star at its first post-crack-init point."""
     from matplotlib import patheffects  # type: ignore
 
     indices = np.flatnonzero(
@@ -711,25 +729,27 @@ def _draw_highlight_curve(
         return
     indices = indices[np.argsort(table.timestep[indices], kind="stable")]
     points = projection[indices]
-    is_post = crack_labels[indices] == CRACK_INIT_POST_LABEL
-    first_post = int(np.argmax(is_post)) if np.any(is_post) else points.shape[0]
-    # The pre segment runs up to the first post point so the curve stays connected.
-    segments = (
-        (CRACK_INIT_PRE_LABEL, points[: min(first_post + 1, points.shape[0])]),
-        (CRACK_INIT_POST_LABEL, points[first_post:]),
+    axis.plot(
+        points[:, 0],
+        points[:, 1],
+        color=color,
+        linewidth=2.2,
+        zorder=5,
+        path_effects=[patheffects.withStroke(linewidth=4.5, foreground="white")],
     )
-    outline = [patheffects.withStroke(linewidth=4.5, foreground="white")]
-    for label, segment in segments:
-        if segment.shape[0] < 2:
-            continue
+    is_post = crack_labels[indices] == CRACK_INIT_POST_LABEL
+    if np.any(is_post):
+        crack_init_point = points[int(np.argmax(is_post))]
         axis.plot(
-            segment[:, 0],
-            segment[:, 1],
-            color=color,
-            linestyle=CRACK_INIT_LINESTYLES[label],
-            linewidth=2.2,
-            zorder=5,
-            path_effects=outline,
+            crack_init_point[0],
+            crack_init_point[1],
+            marker=HIGHLIGHT_CRACK_INIT_MARKER,
+            linestyle="None",
+            markersize=18,
+            markerfacecolor=color,
+            markeredgecolor="white",
+            markeredgewidth=1.2,
+            zorder=6,
         )
 
 
@@ -800,7 +820,7 @@ def _plot_manuscript_figure(
 
     if has_crack_init:
         _add_crack_init_legend(
-            fig, plt, present_labels, with_lines=highlight_trajectory_id is not None
+            fig, plt, present_labels, highlight=highlight_trajectory_id is not None
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -891,7 +911,7 @@ def _plot_manuscript_embedding_kind_figure(
 
     if has_crack_init:
         _add_crack_init_legend(
-            fig, plt, present_labels, with_lines=highlight_trajectory_id is not None
+            fig, plt, present_labels, highlight=highlight_trajectory_id is not None
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1070,14 +1090,15 @@ def _plot_manuscript_grid_figure(
         colorbar.ax.tick_params(labelsize=15)
 
     if has_crack_init and present_labels:
+        handles, legend_labels = _crack_init_legend_entries(
+            plt, present_labels, highlight=highlight_trajectory_ids is not None
+        )
         fig.legend(
-            _crack_init_legend_handles(
-                plt, present_labels, with_lines=highlight_trajectory_ids is not None
-            ),
-            present_labels,
+            handles,
+            legend_labels,
             loc="lower center",
             bbox_to_anchor=(0.5, -0.065),
-            ncol=len(present_labels),
+            ncol=len(legend_labels),
             fontsize=17,
             markerscale=1.3,
             frameon=False,

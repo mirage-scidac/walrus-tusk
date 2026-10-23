@@ -599,7 +599,7 @@ def test_resolve_highlight_trajectory_rejects_ambiguous_number(tmp_path: Path) -
         latent_projection.resolve_highlight_trajectory(table, "001")
 
 
-def test_draw_highlight_curve_switches_dashed_to_solid_at_crack_init(
+def test_draw_highlight_curve_marks_crack_init(
     tmp_path: Path,
 ) -> None:
     import matplotlib
@@ -623,15 +623,15 @@ def test_draw_highlight_curve_switches_dashed_to_solid_at_crack_init(
         embedding_kind="autoregressive",
         color="black",
     )
-    pre, post = axis.get_lines()
+    curve, crack_init = axis.get_lines()
     plt.close(fig)
 
-    assert pre.get_linestyle() == "--"
-    assert post.get_linestyle() == "-"
-    # Crack init is at timestep 3: pre covers steps 0-3, post covers 3-5.
-    np.testing.assert_allclose(pre.get_xdata(), [0.0, 1.0, 2.0, 3.0])
-    np.testing.assert_allclose(post.get_xdata(), [3.0, 4.0, 5.0])
-    assert pre.get_zorder() > 1
+    np.testing.assert_allclose(curve.get_xdata(), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    assert curve.get_linestyle() == "-"
+    # Crack init is at timestep 3 (x = 3 in this projection).
+    assert crack_init.get_marker() == "*"
+    np.testing.assert_allclose(crack_init.get_xdata(), [3.0])
+    assert crack_init.get_zorder() > curve.get_zorder() > 1
 
 
 def test_plot_latent_projection_highlight_trajectory_outputs(tmp_path: Path) -> None:

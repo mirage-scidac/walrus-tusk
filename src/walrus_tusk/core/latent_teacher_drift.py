@@ -18,13 +18,21 @@ from walrus_tusk.core.latent_projection import (
 DRIFT_COLUMN = "latent_l2_to_teacher"
 AUTOREGRESSIVE_KIND = "autoregressive"
 TEACHER_FORCED_KIND = "teacher_forced"
+TIME_AXES = ("fraction", "timesteps")
+FRACTION_GRID = np.linspace(0.0, 1.0, 101, dtype=np.float32)
+DEFAULT_WINDOWS = {
+    "fraction": (0.5, 1.0),
+    "timesteps": (20.0, 40.0),
+}
 
 
 @dataclass(frozen=True)
 class _TrajectoryDrift:
     config_id: str
     trajectory_id: str
-    relative_timestep: np.ndarray
+    # Timesteps since crack init, or the fraction of crack init -> failure
+    # (final timestep) when time_axis="fraction".
+    relative_time: np.ndarray
     drift: np.ndarray
 
 
@@ -141,6 +149,7 @@ def _trajectory_series(
     *,
     delta_cutoff: float,
     normalization: str,
+    time_axis: str = "fraction",
     max_trajectory_length: int | None = None,
 ) -> tuple[list[_TrajectoryDrift], list[str], str]:
     if max_trajectory_length is not None and max_trajectory_length < 1:
@@ -174,11 +183,20 @@ def _trajectory_series(
             normalization=normalization,
         )
         drift = drift_values[ordered] / denominators
-        relative_timestep = table.timestep[ordered].astype(np.float32) - crack_timestep
-        finite = np.isfinite(relative_timestep) & np.isfinite(drift)
+        relative_time = table.timestep[ordered].astype(np.float32) - crack_timestep
+        if time_axis == "fraction":
+            # The final timestep of each trajectory is the failure point.
+            propagation_steps = float(relative_time[-1])
+            if propagation_steps <= 0.0:
+                skipped.append(trajectory_id)
+                continue
+            relative_time = relative_time / propagation_steps
+        finite = np.isfinite(relative_time) & np.isfinite(drift)
+        if time_axis == "fraction":
+            finite &= relative_time >= 0
         if max_trajectory_length is not None:
-            finite &= (relative_timestep >= 0) & (
-                relative_timestep <= max_trajectory_length
+            finite &= (relative_time >= 0) & (
+                relative_time <= max_trajectory_length
             )
         if not np.any(finite):
             skipped.append(trajectory_id)
@@ -187,7 +205,7 @@ def _trajectory_series(
             _TrajectoryDrift(
                 config_id=table.config_id,
                 trajectory_id=trajectory_id,
-                relative_timestep=relative_timestep[finite],
+                relative_time=relative_time[finite],
                 drift=drift[finite].astype(np.float32, copy=False),
             )
         )
@@ -196,39 +214,60 @@ def _trajectory_series(
 
 def _aggregate_series(
     series: list[_TrajectoryDrift],
+    *,
+    time_axis: str = "timesteps",
 ) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     by_config: dict[str, list[_TrajectoryDrift]] = {}
     for item in series:
         by_config.setdefault(item.config_id, []).append(item)
     aggregates: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
     for config_id, items in by_config.items():
-        times = sorted(
-            set(float(value) for item in items for value in item.relative_timestep)
-        )
-        mean: list[float] = []
-        spread: list[float] = []
-        minimum: list[float] = []
-        maximum: list[float] = []
-        for time in times:
-            values = np.concatenate(
-                [
-                    item.drift[item.relative_timestep == time]
-                    for item in items
-                    if np.any(item.relative_timestep == time)
-                ]
+        if time_axis == "fraction":
+            times, values_by_time = _fraction_grid_values(items)
+        else:
+            times = sorted(
+                set(float(value) for item in items for value in item.relative_time)
             )
-            mean.append(float(np.mean(values)))
-            spread.append(float(np.std(values)))
-            minimum.append(float(np.min(values)))
-            maximum.append(float(np.max(values)))
+            values_by_time = [
+                np.concatenate(
+                    [
+                        item.drift[item.relative_time == time]
+                        for item in items
+                        if np.any(item.relative_time == time)
+                    ]
+                )
+                for time in times
+            ]
         aggregates[config_id] = (
             np.asarray(times, dtype=np.float32),
-            np.asarray(mean, dtype=np.float32),
-            np.asarray(spread, dtype=np.float32),
-            np.asarray(minimum, dtype=np.float32),
-            np.asarray(maximum, dtype=np.float32),
+            np.asarray([np.mean(values) for values in values_by_time], dtype=np.float32),
+            np.asarray([np.std(values) for values in values_by_time], dtype=np.float32),
+            np.asarray([np.min(values) for values in values_by_time], dtype=np.float32),
+            np.asarray([np.max(values) for values in values_by_time], dtype=np.float32),
         )
     return aggregates
+
+
+def _fraction_grid_values(
+    items: list[_TrajectoryDrift],
+) -> tuple[list[float], list[np.ndarray]]:
+    """Interpolate each trajectory onto FRACTION_GRID within its covered range."""
+    interpolated = np.full((len(items), FRACTION_GRID.shape[0]), np.nan, dtype=np.float32)
+    for row, item in enumerate(items):
+        order = np.argsort(item.relative_time)
+        time = item.relative_time[order]
+        drift = item.drift[order]
+        covered = (FRACTION_GRID >= time[0]) & (FRACTION_GRID <= time[-1])
+        interpolated[row, covered] = np.interp(FRACTION_GRID[covered], time, drift)
+    times: list[float] = []
+    values_by_time: list[np.ndarray] = []
+    for column, time in enumerate(FRACTION_GRID):
+        values = interpolated[:, column]
+        values = values[np.isfinite(values)]
+        if values.size:
+            times.append(float(time))
+            values_by_time.append(values)
+    return times, values_by_time
 
 
 def _plot_aggregate(
@@ -237,13 +276,14 @@ def _plot_aggregate(
     output_path: Path,
     normalization: str,
     spread: str,
+    time_axis: str = "timesteps",
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
     except ModuleNotFoundError as exc:
         raise RuntimeError("matplotlib is required for teacher-drift plots.") from exc
 
-    aggregates = _aggregate_series(series)
+    aggregates = _aggregate_series(series, time_axis=time_axis)
     fig, axis = plt.subplots(figsize=(7.0, 4.5), constrained_layout=True)
     for config_id, (time, mean, std, minimum, maximum) in aggregates.items():
         line = axis.plot(time, mean, linewidth=1.8, label=config_id)[0]
@@ -257,8 +297,7 @@ def _plot_aggregate(
         else:
             raise ValueError("spread must be one of: std, minmax")
         axis.fill_between(time, lower, upper, color=color, alpha=0.18, linewidth=0.0)
-    axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)
-    axis.set_xlabel("timesteps since crack init")
+    _format_time_axis(axis, time_axis)
     axis.set_ylabel(_ylabel(normalization))
     axis.set_title("Autoregressive latent drift from teacher-forced state")
     axis.grid(alpha=0.25, linewidth=0.6)
@@ -274,6 +313,7 @@ def _plot_spaghetti(
     series: list[_TrajectoryDrift],
     output_path: Path,
     normalization: str,
+    time_axis: str = "timesteps",
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -288,15 +328,14 @@ def _plot_spaghetti(
         label = item.config_id if item.config_id not in seen else None
         seen.add(item.config_id)
         axis.plot(
-            item.relative_timestep,
+            item.relative_time,
             item.drift,
             color=color_map[item.config_id],
             alpha=0.25,
             linewidth=1.0,
             label=label,
         )
-    axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)
-    axis.set_xlabel("timesteps since crack init")
+    _format_time_axis(axis, time_axis)
     axis.set_ylabel(_ylabel(normalization))
     axis.set_title("Per-trajectory latent drift from teacher-forced state")
     axis.grid(alpha=0.25, linewidth=0.6)
@@ -329,8 +368,8 @@ def _plot_window_summary(
             if item.config_id != config_id:
                 continue
             mask = (
-                (item.relative_timestep >= window_start)
-                & (item.relative_timestep <= window_end)
+                (item.relative_time >= window_start)
+                & (item.relative_time <= window_end)
             )
             if np.any(mask):
                 trajectory_means.append(float(np.mean(item.drift[mask])))
@@ -357,6 +396,15 @@ def _plot_window_summary(
     return output_path
 
 
+def _format_time_axis(axis: Any, time_axis: str) -> None:
+    if time_axis == "fraction":
+        axis.set_xlabel("fraction from crack init to failure")
+        axis.set_xlim(0.0, 1.0)
+        return
+    axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)
+    axis.set_xlabel("timesteps since crack init")
+
+
 def _ylabel(normalization: str) -> str:
     if normalization == "raw":
         return "latent L2 to teacher"
@@ -370,6 +418,7 @@ def _collect_series(
     *,
     crack_init_delta_cutoff: float,
     normalization: str,
+    time_axis: str = "fraction",
     max_trajectory_length: int | None = None,
 ) -> tuple[list[_TrajectoryDrift], dict[str, list[str]], list[str]]:
     all_series: list[_TrajectoryDrift] = []
@@ -380,6 +429,7 @@ def _collect_series(
             table,
             delta_cutoff=crack_init_delta_cutoff,
             normalization=normalization,
+            time_axis=time_axis,
             max_trajectory_length=max_trajectory_length,
         )
         all_series.extend(series)
@@ -400,12 +450,23 @@ def plot_latent_teacher_drift(
     crack_init_delta_cutoff: float = 0.02,
     normalization: str = "teacher-step",
     spread: str = "std",
-    window_start: float = 20.0,
-    window_end: float = 40.0,
+    window_start: float | None = None,
+    window_end: float | None = None,
     formats: Iterable[str] = ("pdf",),
     include_raw_diagnostic: bool = True,
     max_trajectory_length: int | None = None,
+    time_axis: str = "fraction",
 ) -> dict[str, Any]:
+    if time_axis not in TIME_AXES:
+        raise ValueError(f"time_axis must be one of: {', '.join(TIME_AXES)}")
+    if time_axis == "fraction" and max_trajectory_length is not None:
+        raise ValueError(
+            "max_trajectory_length cannot be combined with time_axis='fraction'; "
+            "fraction mode needs each trajectory through its final (failure) timestep."
+        )
+    default_window_start, default_window_end = DEFAULT_WINDOWS[time_axis]
+    window_start = default_window_start if window_start is None else window_start
+    window_end = default_window_end if window_end is None else window_end
     tables = [load_latent_embedding(path) for path in embedding_files]
     if not tables:
         raise ValueError("At least one embeddings file is required.")
@@ -422,26 +483,30 @@ def plot_latent_teacher_drift(
         tables,
         crack_init_delta_cutoff=crack_init_delta_cutoff,
         normalization=normalization,
+        time_axis=time_axis,
         max_trajectory_length=max_trajectory_length,
     )
+    suffix = "_fraction" if time_axis == "fraction" else ""
     outputs: list[str] = []
     for fmt in normalized_formats:
         rendered = _plot_aggregate(
             series=series,
-            output_path=output_root / f"latent_teacher_drift_since_crack_init.{fmt}",
+            output_path=output_root / f"latent_teacher_drift_since_crack_init{suffix}.{fmt}",
             normalization=normalization,
             spread=spread,
+            time_axis=time_axis,
         )
         outputs.append(str(rendered))
         rendered = _plot_spaghetti(
             series=series,
-            output_path=output_root / f"latent_teacher_drift_spaghetti.{fmt}",
+            output_path=output_root / f"latent_teacher_drift_spaghetti{suffix}.{fmt}",
             normalization=normalization,
+            time_axis=time_axis,
         )
         outputs.append(str(rendered))
         rendered_window = _plot_window_summary(
             series=series,
-            output_path=output_root / f"latent_teacher_drift_window_summary.{fmt}",
+            output_path=output_root / f"latent_teacher_drift_window_summary{suffix}.{fmt}",
             normalization=normalization,
             window_start=window_start,
             window_end=window_end,
@@ -455,14 +520,19 @@ def plot_latent_teacher_drift(
             tables,
             crack_init_delta_cutoff=crack_init_delta_cutoff,
             normalization="raw",
+            time_axis=time_axis,
             max_trajectory_length=max_trajectory_length,
         )
         for fmt in normalized_formats:
             rendered = _plot_aggregate(
                 series=raw_series,
-                output_path=output_root / f"latent_teacher_drift_since_crack_init_raw.{fmt}",
+                output_path=(
+                    output_root
+                    / f"latent_teacher_drift_since_crack_init{suffix}_raw.{fmt}"
+                ),
                 normalization="raw",
                 spread=spread,
+                time_axis=time_axis,
             )
             outputs.append(str(rendered))
             raw_outputs.append(str(rendered))
@@ -475,6 +545,7 @@ def plot_latent_teacher_drift(
         "drift_columns": drift_columns,
         "normalization": normalization,
         "spread": spread,
+        "time_axis": time_axis,
         "crack_init_delta_cutoff": crack_init_delta_cutoff,
         "window_start": window_start,
         "window_end": window_end,

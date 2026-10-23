@@ -280,6 +280,8 @@ def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
             "--format",
             "png",
             "--no-raw-diagnostic",
+            "--time-axis",
+            "timesteps",
         ]
     )
 
@@ -298,6 +300,7 @@ def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
     assert calls["max_trajectory_length"] == 100
     assert calls["formats"] == ["png"]
     assert calls["include_raw_diagnostic"] is False
+    assert calls["time_axis"] == "timesteps"
 
 
 def test_unified_cli_probe_latent_decodability_dispatches(monkeypatch) -> None:

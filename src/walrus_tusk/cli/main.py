@@ -477,13 +477,36 @@ def build_parser() -> argparse.ArgumentParser:
         default="std",
         help="Band shown around each mean curve. Defaults to std.",
     )
-    teacher_drift_parser.add_argument("--window-start", type=float, default=20.0)
-    teacher_drift_parser.add_argument("--window-end", type=float, default=40.0)
+    teacher_drift_parser.add_argument(
+        "--time-axis",
+        choices=["fraction", "timesteps"],
+        default="fraction",
+        help=(
+            "x-axis for drift plots. fraction rescales each trajectory so 0 is "
+            "crack init and 1 is its final (failure) timestep. timesteps uses "
+            "timesteps since crack init. Defaults to fraction."
+        ),
+    )
+    teacher_drift_parser.add_argument(
+        "--window-start",
+        type=float,
+        default=None,
+        help="Summary window start in --time-axis units. Defaults to 0.5 (fraction) or 20 (timesteps).",
+    )
+    teacher_drift_parser.add_argument(
+        "--window-end",
+        type=float,
+        default=None,
+        help="Summary window end in --time-axis units. Defaults to 1.0 (fraction) or 40 (timesteps).",
+    )
     teacher_drift_parser.add_argument(
         "--max-trajectory-length",
         type=int,
         default=None,
-        help="Maximum number of timesteps after crack initiation to keep.",
+        help=(
+            "Maximum number of timesteps after crack initiation to keep. "
+            "Requires --time-axis timesteps."
+        ),
     )
     teacher_drift_parser.add_argument(
         "--format",
@@ -869,6 +892,7 @@ def _handle_plot_latent_teacher_drift(args: argparse.Namespace) -> None:
         formats=args.formats,
         include_raw_diagnostic=args.include_raw_diagnostic,
         max_trajectory_length=args.max_trajectory_length,
+        time_axis=args.time_axis,
     )
     print("Latent teacher-drift plotting complete")
     for key, value in result.items():

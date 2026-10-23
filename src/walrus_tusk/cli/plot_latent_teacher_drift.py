@@ -38,22 +38,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="Band shown around each mean curve. Defaults to std.",
     )
     parser.add_argument(
+        "--time-axis",
+        choices=["fraction", "timesteps"],
+        default="fraction",
+        help=(
+            "x-axis for drift plots. fraction rescales each trajectory so 0 is "
+            "crack init and 1 is its final (failure) timestep. timesteps uses "
+            "timesteps since crack init. Defaults to fraction."
+        ),
+    )
+    parser.add_argument(
         "--window-start",
         type=float,
-        default=20.0,
-        help="Start of the post-init relative-time window for summary plot.",
+        default=None,
+        help=(
+            "Start of the post-init window for the summary plot, in --time-axis "
+            "units. Defaults to 0.5 (fraction) or 20 (timesteps)."
+        ),
     )
     parser.add_argument(
         "--window-end",
         type=float,
-        default=40.0,
-        help="End of the post-init relative-time window for summary plot.",
+        default=None,
+        help=(
+            "End of the post-init window for the summary plot, in --time-axis "
+            "units. Defaults to 1.0 (fraction) or 40 (timesteps)."
+        ),
     )
     parser.add_argument(
         "--max-trajectory-length",
         type=int,
         default=None,
-        help="Maximum number of timesteps after crack initiation to keep.",
+        help=(
+            "Maximum number of timesteps after crack initiation to keep. "
+            "Requires --time-axis timesteps."
+        ),
     )
     parser.add_argument(
         "--format",
@@ -79,11 +98,12 @@ def run_plot_latent_teacher_drift(
     crack_init_delta_cutoff: float = 0.02,
     normalization: str = "teacher-step",
     spread: str = "std",
-    window_start: float = 20.0,
-    window_end: float = 40.0,
+    window_start: float | None = None,
+    window_end: float | None = None,
     formats: list[str] | None = None,
     include_raw_diagnostic: bool = True,
     max_trajectory_length: int | None = None,
+    time_axis: str = "fraction",
 ) -> dict[str, object]:
     return plot_latent_teacher_drift(
         embedding_files=embedding_files,
@@ -96,6 +116,7 @@ def run_plot_latent_teacher_drift(
         formats=formats or ["pdf"],
         include_raw_diagnostic=include_raw_diagnostic,
         max_trajectory_length=max_trajectory_length,
+        time_axis=time_axis,
     )
 
 
@@ -112,6 +133,7 @@ def main() -> None:
         formats=args.formats,
         include_raw_diagnostic=args.include_raw_diagnostic,
         max_trajectory_length=args.max_trajectory_length,
+        time_axis=args.time_axis,
     )
     print("Latent teacher-drift plotting complete")
     for key, value in result.items():

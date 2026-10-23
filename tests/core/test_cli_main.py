@@ -224,6 +224,8 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
             "100",
             "--descr",
             "run-a",
+            "--highlight-trajectory",
+            "001",
         ]
     )
 
@@ -242,6 +244,7 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
     assert calls["crack_init_delta_cutoff"] == 0.05
     assert calls["max_trajectory_length"] == 100
     assert calls["descr"] == "run-a"
+    assert calls["highlight_trajectory"] == "001"
 
 
 def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:

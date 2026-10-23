@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from walrus_tusk.cli.plot_latent_projection import build_parser, run_plot_latent_projection
 from walrus_tusk.cli.inspect_latents import inspect_latents
@@ -541,3 +542,118 @@ def test_inspect_latents_lists_plottable_columns(tmp_path: Path) -> None:
     assert result["rows"] == 4
     assert result["embedding_dim"] == 3
     assert "g_c_mean" in result["plottable_columns"]
+
+
+def _write_highlight_embeddings(path: Path, *, config_id: str) -> None:
+    trajectory_id = []
+    timestep = []
+    embedding_kind = []
+    embedding = []
+    delta_d_max = []
+    for trajectory in ("traj_001", "traj_002"):
+        for kind in ("autoregressive", "teacher_forced"):
+            for step in range(6):
+                trajectory_id.append(trajectory)
+                timestep.append(step)
+                embedding_kind.append(kind)
+                offset = 0.2 if kind == "autoregressive" else 0.0
+                embedding.append([float(step), offset + 0.1 * step**2, 1.0])
+                delta_d_max.append(0.05 if step == 3 else 0.0)
+    np.savez_compressed(
+        path,
+        embedding=np.asarray(embedding, dtype=np.float32),
+        trajectory_id=np.asarray(trajectory_id),
+        timestep=np.asarray(timestep, dtype=np.int64),
+        embedding_kind=np.asarray(embedding_kind),
+        delta_d_max=np.asarray(delta_d_max, dtype=np.float32),
+        metadata_json=np.asarray(json.dumps({"config_id": config_id})),
+    )
+
+
+def test_resolve_highlight_trajectory_matches_exact_or_trailing_number(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "M_d.npz"
+    _write_highlight_embeddings(path, config_id="M_d")
+    table = load_latent_embedding(path)
+
+    resolve = latent_projection.resolve_highlight_trajectory
+    assert resolve(table, "traj_002") == "traj_002"
+    assert resolve(table, "001") == "traj_001"
+    assert resolve(table, "2") == "traj_002"
+    with pytest.raises(ValueError, match="not found"):
+        resolve(table, "007")
+
+
+def test_resolve_highlight_trajectory_rejects_ambiguous_number(tmp_path: Path) -> None:
+    path = tmp_path / "ambiguous.npz"
+    np.savez_compressed(
+        path,
+        embedding=np.zeros((2, 2), dtype=np.float32),
+        trajectory_id=np.asarray(["a_001", "b_001"]),
+        timestep=np.asarray([0, 0], dtype=np.int64),
+    )
+    table = load_latent_embedding(path)
+
+    with pytest.raises(ValueError, match="ambiguous"):
+        latent_projection.resolve_highlight_trajectory(table, "001")
+
+
+def test_draw_highlight_curve_switches_dashed_to_solid_at_crack_init(
+    tmp_path: Path,
+) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    path = tmp_path / "M_d.npz"
+    _write_highlight_embeddings(path, config_id="M_d")
+    table = load_latent_embedding(path)
+    labels = _crack_init_labels(table, delta_cutoff=0.02)
+    projection = table.embedding[:, :2]
+
+    fig, axis = plt.subplots()
+    latent_projection._draw_highlight_curve(
+        axis,
+        table=table,
+        projection=projection,
+        crack_labels=labels,
+        trajectory_id="traj_001",
+        embedding_kind="autoregressive",
+        color="black",
+    )
+    pre, post = axis.get_lines()
+    plt.close(fig)
+
+    assert pre.get_linestyle() == "--"
+    assert post.get_linestyle() == "-"
+    # Crack init is at timestep 3: pre covers steps 0-3, post covers 3-5.
+    np.testing.assert_allclose(pre.get_xdata(), [0.0, 1.0, 2.0, 3.0])
+    np.testing.assert_allclose(post.get_xdata(), [3.0, 4.0, 5.0])
+    assert pre.get_zorder() > 1
+
+
+def test_plot_latent_projection_highlight_trajectory_outputs(tmp_path: Path) -> None:
+    files = []
+    for config_id in ("M_d", "M_du"):
+        path = tmp_path / f"{config_id}.npz"
+        _write_highlight_embeddings(path, config_id=config_id)
+        files.append(path)
+
+    result = plot_latent_projection(
+        embedding_files=files,
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+        descr="demo",
+        highlight_trajectory="001",
+    )
+
+    assert result["highlight_trajectory_ids"] == ["traj_001", "traj_001"]
+    output_names = {Path(path).name for path in result["output_paths"]}
+    assert {
+        "latent_pca_manuscript_autoregressive_M_d_demo_traj001.pdf",
+        "latent_pca_manuscript_teacher_forced_M_du_demo_traj001.pdf",
+        "latent_pca_manuscript_embedding_kind_M_d_demo_traj001.pdf",
+        "latent_pca_manuscript_grid_demo_traj001.pdf",
+    } <= output_names

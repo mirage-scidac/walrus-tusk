@@ -336,6 +336,15 @@ def build_parser() -> argparse.ArgumentParser:
             "e.g. a run or dataset label."
         ),
     )
+    latent_plot_parser.add_argument(
+        "--highlight-trajectory",
+        default=None,
+        help=(
+            "Validation trajectory to draw as a curve on the manuscript PCA/UMAP "
+            "figures, e.g. 001. Matches trajectory_id exactly, or by its trailing "
+            "number. Dashed before crack init, solid after."
+        ),
+    )
     latent_plot_parser.set_defaults(handler=_handle_plot_latent_projection)
 
     probe_parser = subparsers.add_parser(
@@ -833,6 +842,7 @@ def _handle_plot_latent_projection(args: argparse.Namespace) -> None:
         crack_init_delta_cutoff=args.crack_init_delta_cutoff,
         max_trajectory_length=args.max_trajectory_length,
         descr=args.descr,
+        highlight_trajectory=args.highlight_trajectory,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

@@ -83,6 +83,15 @@ def build_parser() -> argparse.ArgumentParser:
             "e.g. a run or dataset label."
         ),
     )
+    parser.add_argument(
+        "--highlight-trajectory",
+        default=None,
+        help=(
+            "Validation trajectory to draw as a curve on the manuscript PCA/UMAP "
+            "figures, e.g. 001. Matches trajectory_id exactly, or by its trailing "
+            "number. Dashed before crack init, solid after."
+        ),
+    )
     return parser
 
 
@@ -99,6 +108,7 @@ def run_plot_latent_projection(
     crack_init_delta_cutoff: float = 0.02,
     max_trajectory_length: int | None = None,
     descr: str | None = None,
+    highlight_trajectory: str | None = None,
 ) -> dict[str, object]:
     return plot_latent_projection(
         embedding_files=embedding_files,
@@ -112,6 +122,7 @@ def run_plot_latent_projection(
         crack_init_delta_cutoff=crack_init_delta_cutoff,
         max_trajectory_length=max_trajectory_length,
         descr=descr,
+        highlight_trajectory=highlight_trajectory,
     )
 
 
@@ -129,6 +140,7 @@ def main() -> None:
         crack_init_delta_cutoff=args.crack_init_delta_cutoff,
         max_trajectory_length=args.max_trajectory_length,
         descr=args.descr,
+        highlight_trajectory=args.highlight_trajectory,
     )
     print("Latent projection plotting complete")
     for key, value in result.items():

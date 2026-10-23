@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -34,6 +35,15 @@ EMBEDDING_KIND_COLORS = {
 CRACK_INIT_MARKERS = {
     CRACK_INIT_PRE_LABEL: "o",
     CRACK_INIT_POST_LABEL: "^",
+}
+CRACK_INIT_LINESTYLES = {
+    CRACK_INIT_PRE_LABEL: "--",
+    CRACK_INIT_POST_LABEL: "-",
+}
+HIGHLIGHT_TIMESTEP_COLOR = "black"
+HIGHLIGHT_KIND_COLORS = {
+    "autoregressive": "#08306b",
+    "teacher_forced": "#7f2704",
 }
 
 
@@ -608,13 +618,20 @@ def _present_crack_init_labels(labels: np.ndarray) -> list[str]:
     ]
 
 
-def _crack_init_legend_handles(plt_module: Any, present_labels: list[str]) -> list[Any]:
+def _crack_init_legend_handles(
+    plt_module: Any,
+    present_labels: list[str],
+    *,
+    with_lines: bool = False,
+) -> list[Any]:
     return [
         plt_module.Line2D(
             [0],
             [0],
             marker=CRACK_INIT_MARKERS[label],
-            linestyle="None",
+            linestyle=CRACK_INIT_LINESTYLES[label] if with_lines else "None",
+            color="0.35",
+            linewidth=2.0,
             markerfacecolor="0.35",
             markeredgecolor="0.35",
             markersize=10,
@@ -627,11 +644,13 @@ def _add_crack_init_legend(
     fig: Any,
     plt_module: Any,
     present_labels: list[str],
+    *,
+    with_lines: bool = False,
 ) -> None:
     if not present_labels:
         return
     fig.legend(
-        _crack_init_legend_handles(plt_module, present_labels),
+        _crack_init_legend_handles(plt_module, present_labels, with_lines=with_lines),
         present_labels,
         loc="lower center",
         bbox_to_anchor=(0.5, -0.12),
@@ -639,6 +658,79 @@ def _add_crack_init_legend(
         fontsize=12,
         frameon=False,
     )
+
+
+def resolve_highlight_trajectory(table: LatentEmbeddingTable, requested: str) -> str:
+    """Match a requested trajectory (e.g. "001") to a trajectory_id in table.
+
+    An exact trajectory_id match wins. Otherwise a requested number matches the
+    trailing number of a trajectory_id, so "001" or "1" matches "traj_001".
+    """
+    trajectory_ids = sorted(set(str(value) for value in table.trajectory_id))
+    if requested in trajectory_ids:
+        return requested
+    candidates: list[str] = []
+    if requested.isdigit():
+        for trajectory_id in trajectory_ids:
+            match = re.search(r"(\d+)$", trajectory_id)
+            if match and int(match.group(1)) == int(requested):
+                candidates.append(trajectory_id)
+    if len(candidates) == 1:
+        return candidates[0]
+    preview = ", ".join(trajectory_ids[:10])
+    if len(trajectory_ids) > 10:
+        preview += ", ..."
+    if candidates:
+        raise ValueError(
+            f"Trajectory {requested!r} is ambiguous in {table.path}: "
+            f"{candidates}. Pass the full trajectory_id."
+        )
+    raise ValueError(
+        f"Trajectory {requested!r} not found in {table.path}. "
+        f"Available trajectory_id values: {preview}"
+    )
+
+
+def _draw_highlight_curve(
+    axis: Any,
+    *,
+    table: LatentEmbeddingTable,
+    projection: np.ndarray,
+    crack_labels: np.ndarray,
+    trajectory_id: str,
+    embedding_kind: str,
+    color: str,
+) -> None:
+    """Draw one trajectory as a curve: dashed pre-crack-init, solid post."""
+    from matplotlib import patheffects  # type: ignore
+
+    indices = np.flatnonzero(
+        (table.trajectory_id == trajectory_id) & (table.embedding_kind == embedding_kind)
+    )
+    if indices.size == 0:
+        return
+    indices = indices[np.argsort(table.timestep[indices], kind="stable")]
+    points = projection[indices]
+    is_post = crack_labels[indices] == CRACK_INIT_POST_LABEL
+    first_post = int(np.argmax(is_post)) if np.any(is_post) else points.shape[0]
+    # The pre segment runs up to the first post point so the curve stays connected.
+    segments = (
+        (CRACK_INIT_PRE_LABEL, points[: min(first_post + 1, points.shape[0])]),
+        (CRACK_INIT_POST_LABEL, points[first_post:]),
+    )
+    outline = [patheffects.withStroke(linewidth=4.5, foreground="white")]
+    for label, segment in segments:
+        if segment.shape[0] < 2:
+            continue
+        axis.plot(
+            segment[:, 0],
+            segment[:, 1],
+            color=color,
+            linestyle=CRACK_INIT_LINESTYLES[label],
+            linewidth=2.2,
+            zorder=5,
+            path_effects=outline,
+        )
 
 
 def _plot_manuscript_figure(
@@ -649,6 +741,7 @@ def _plot_manuscript_figure(
     projection_name: str,
     crack_init_delta_cutoff: float,
     output_path: Path,
+    highlight_trajectory_id: str | None = None,
 ) -> Path | None:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -682,6 +775,17 @@ def _plot_manuscript_figure(
             s=40,
             alpha=0.85,
             linewidths=0.0,
+            rasterized=True,
+        )
+    if highlight_trajectory_id is not None:
+        _draw_highlight_curve(
+            axis,
+            table=table,
+            projection=projection,
+            crack_labels=full_crack_labels,
+            trajectory_id=highlight_trajectory_id,
+            embedding_kind=embedding_kind,
+            color=HIGHLIGHT_TIMESTEP_COLOR,
         )
 
     axis.set_xlabel(f"{projection_name.upper()} 1", fontsize=14)
@@ -695,10 +799,12 @@ def _plot_manuscript_figure(
         colorbar.ax.tick_params(labelsize=11)
 
     if has_crack_init:
-        _add_crack_init_legend(fig, plt, present_labels)
+        _add_crack_init_legend(
+            fig, plt, present_labels, with_lines=highlight_trajectory_id is not None
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
+    fig.savefig(output_path, bbox_inches="tight", dpi=300)
     plt.close(fig)
     return output_path
 
@@ -710,6 +816,7 @@ def _plot_manuscript_embedding_kind_figure(
     projection_name: str,
     crack_init_delta_cutoff: float,
     output_path: Path,
+    highlight_trajectory_id: str | None = None,
 ) -> Path | None:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -743,6 +850,18 @@ def _plot_manuscript_embedding_kind_figure(
                 s=40,
                 alpha=0.85,
                 linewidths=0.0,
+                rasterized=True,
+            )
+    if highlight_trajectory_id is not None:
+        for kind in kinds_present:
+            _draw_highlight_curve(
+                axis,
+                table=table,
+                projection=projection,
+                crack_labels=full_crack_labels,
+                trajectory_id=highlight_trajectory_id,
+                embedding_kind=kind,
+                color=HIGHLIGHT_KIND_COLORS.get(kind, HIGHLIGHT_TIMESTEP_COLOR),
             )
 
     axis.set_xlabel(f"{projection_name.upper()} 1", fontsize=14)
@@ -771,10 +890,12 @@ def _plot_manuscript_embedding_kind_figure(
     )
 
     if has_crack_init:
-        _add_crack_init_legend(fig, plt, present_labels)
+        _add_crack_init_legend(
+            fig, plt, present_labels, with_lines=highlight_trajectory_id is not None
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, bbox_inches="tight")
+    fig.savefig(output_path, bbox_inches="tight", dpi=300)
     plt.close(fig)
     return output_path
 
@@ -793,8 +914,13 @@ def _plot_manuscript_grid_figure(
     projection_name: str,
     crack_init_delta_cutoff: float,
     output_path: Path,
+    highlight_trajectory_ids: list[str] | None = None,
 ) -> Path | None:
-    """Rows: autoregressive, teacher-forced, overlay. Columns: one per table."""
+    """Rows: autoregressive, teacher-forced, overlay. Columns: one per table.
+
+    highlight_trajectory_ids, when given, holds one resolved trajectory_id per
+    table to draw as a curve on top of the scatter points.
+    """
     try:
         import matplotlib.pyplot as plt  # type: ignore
     except ModuleNotFoundError as exc:
@@ -865,6 +991,16 @@ def _plot_manuscript_grid_figure(
                     linewidths=0.0,
                     rasterized=True,
                 )
+            if highlight_trajectory_ids is not None:
+                _draw_highlight_curve(
+                    axis,
+                    table=table,
+                    projection=projection,
+                    crack_labels=labels,
+                    trajectory_id=highlight_trajectory_ids[col],
+                    embedding_kind=kind,
+                    color=HIGHLIGHT_TIMESTEP_COLOR,
+                )
 
         overlay_axis = axes[2, col]
         for kind in row_kinds:
@@ -882,6 +1018,17 @@ def _plot_manuscript_grid_figure(
                     alpha=0.85,
                     linewidths=0.0,
                     rasterized=True,
+                )
+        if highlight_trajectory_ids is not None:
+            for kind in row_kinds:
+                _draw_highlight_curve(
+                    overlay_axis,
+                    table=table,
+                    projection=projection,
+                    crack_labels=labels,
+                    trajectory_id=highlight_trajectory_ids[col],
+                    embedding_kind=kind,
+                    color=HIGHLIGHT_KIND_COLORS[kind],
                 )
         kind_handles = [
             plt.Line2D(
@@ -924,7 +1071,9 @@ def _plot_manuscript_grid_figure(
 
     if has_crack_init and present_labels:
         fig.legend(
-            _crack_init_legend_handles(plt, present_labels),
+            _crack_init_legend_handles(
+                plt, present_labels, with_lines=highlight_trajectory_ids is not None
+            ),
             present_labels,
             loc="lower center",
             bbox_to_anchor=(0.5, -0.065),
@@ -953,6 +1102,7 @@ def plot_latent_projection(
     crack_init_delta_cutoff: float = 0.02,
     max_trajectory_length: int | None = None,
     descr: str | None = None,
+    highlight_trajectory: str | None = None,
 ) -> dict[str, Any]:
     all_tables = [
         _filter_max_trajectory_length(load_latent_embedding(path), max_trajectory_length)
@@ -960,6 +1110,14 @@ def plot_latent_projection(
     ]
     if not all_tables:
         raise ValueError("At least one embeddings file is required.")
+    highlight_ids = (
+        None
+        if highlight_trajectory is None
+        else [
+            resolve_highlight_trajectory(table, str(highlight_trajectory))
+            for table in all_tables
+        ]
+    )
     plotted_tables = [
         _filter_embedding_kind(table, embedding_kind)
         for table in all_tables
@@ -1075,7 +1233,10 @@ def plot_latent_projection(
                 outputs.append(str(rendered))
 
         descr_suffix = f"_{descr}" if descr else ""
-        for table, projection in zip(all_tables, projections):
+        if highlight_trajectory is not None:
+            descr_suffix += f"_traj{highlight_trajectory}"
+        for table_index, (table, projection) in enumerate(zip(all_tables, projections)):
+            table_highlight = None if highlight_ids is None else highlight_ids[table_index]
             for kind in _embedding_kinds_present([table]):
                 for fmt in normalized_formats:
                     path = (
@@ -1089,6 +1250,7 @@ def plot_latent_projection(
                         projection_name=projection_name,
                         crack_init_delta_cutoff=crack_init_delta_cutoff,
                         output_path=path,
+                        highlight_trajectory_id=table_highlight,
                     )
                     if rendered is not None:
                         outputs.append(str(rendered))
@@ -1104,6 +1266,7 @@ def plot_latent_projection(
                     projection_name=projection_name,
                     crack_init_delta_cutoff=crack_init_delta_cutoff,
                     output_path=path,
+                    highlight_trajectory_id=table_highlight,
                 )
                 if rendered is not None:
                     outputs.append(str(rendered))
@@ -1120,6 +1283,7 @@ def plot_latent_projection(
                     projection_name=projection_name,
                     crack_init_delta_cutoff=crack_init_delta_cutoff,
                     output_path=path,
+                    highlight_trajectory_ids=highlight_ids,
                 )
                 if rendered is not None:
                     outputs.append(str(rendered))
@@ -1140,4 +1304,5 @@ def plot_latent_projection(
         ),
         "max_trajectory_length": max_trajectory_length,
         "descr": descr,
+        "highlight_trajectory_ids": highlight_ids,
     }

@@ -398,7 +398,7 @@ def _plot_window_summary(
 
 def _format_time_axis(axis: Any, time_axis: str) -> None:
     if time_axis == "fraction":
-        axis.set_xlabel("fraction from crack init to failure")
+        axis.set_xlabel("Normalized trajectory time")
         axis.set_xlim(0.0, 1.0)
         return
     axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)

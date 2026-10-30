@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from walrus_tusk.cli.plot_latent_teacher_drift import (
+    _parse_labels,
     build_parser,
     run_plot_latent_teacher_drift,
 )
@@ -131,6 +132,54 @@ def test_plot_latent_teacher_drift_caps_series_after_crack_init(
     ]
     assert [item.drift.shape[0] for item in series] == [2, 2]
     assert spaghetti_calls[0]["normalization"] == "raw"
+
+
+def test_plot_latent_teacher_drift_uses_custom_legend_labels(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    first = tmp_path / "M_d.npz"
+    second = tmp_path / "M_du.npz"
+    _write_teacher_drift_embeddings(first, config_id="M_d")
+    _write_teacher_drift_embeddings(second, config_id="M_du", scale=2.0)
+    args = build_parser().parse_args(
+        [
+            str(first),
+            str(second),
+            "--output-dir",
+            str(tmp_path / "plots"),
+            "--label",
+            r"M_d=$M_\phi$",
+            "--label",
+            r"M_du=$M_{\phi \boldsymbol{u}}$",
+        ]
+    )
+    legend_labels: list[list[str]] = []
+    import matplotlib.axes
+
+    original_legend = matplotlib.axes.Axes.legend
+
+    def recording_legend(self, *legend_args, **legend_kwargs):
+        legend_labels.append(self.get_legend_handles_labels()[1])
+        return original_legend(self, *legend_args, **legend_kwargs)
+
+    monkeypatch.setattr(matplotlib.axes.Axes, "legend", recording_legend)
+
+    run_plot_latent_teacher_drift(
+        embedding_files=[first, second],
+        output_dir=tmp_path / "plots",
+        window_start=0,
+        window_end=1,
+        labels=_parse_labels(args.labels),
+    )
+
+    assert legend_labels[0] == [r"$M_\phi$", r"$M_{\phi \boldsymbol{u}}$"]
+    with pytest.raises(ValueError, match="unknown config_ids"):
+        plot_latent_teacher_drift(
+            embedding_files=[first],
+            output_dir=tmp_path / "plots",
+            labels={"missing": "x"},
+        )
 
 
 def test_plot_latent_teacher_drift_cli_runner(tmp_path: Path) -> None:

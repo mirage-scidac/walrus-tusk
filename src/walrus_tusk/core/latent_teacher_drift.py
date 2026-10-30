@@ -277,6 +277,7 @@ def _plot_aggregate(
     normalization: str,
     spread: str,
     time_axis: str = "timesteps",
+    labels: dict[str, str] | None = None,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -286,7 +287,7 @@ def _plot_aggregate(
     aggregates = _aggregate_series(series, time_axis=time_axis)
     fig, axis = plt.subplots(figsize=(7.0, 4.5), constrained_layout=True)
     for config_id, (time, mean, std, minimum, maximum) in aggregates.items():
-        line = axis.plot(time, mean, linewidth=1.8, label=config_id)[0]
+        line = axis.plot(time, mean, linewidth=1.8, label=_legend_label(config_id, labels))[0]
         color = line.get_color()
         if spread == "std":
             lower = mean - std
@@ -314,6 +315,7 @@ def _plot_spaghetti(
     output_path: Path,
     normalization: str,
     time_axis: str = "timesteps",
+    labels: dict[str, str] | None = None,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -325,7 +327,9 @@ def _plot_spaghetti(
     fig, axis = plt.subplots(figsize=(7.0, 4.5), constrained_layout=True)
     seen: set[str] = set()
     for item in series:
-        label = item.config_id if item.config_id not in seen else None
+        label = (
+            _legend_label(item.config_id, labels) if item.config_id not in seen else None
+        )
         seen.add(item.config_id)
         axis.plot(
             item.relative_time,
@@ -353,6 +357,7 @@ def _plot_window_summary(
     normalization: str,
     window_start: float,
     window_end: float,
+    labels: dict[str, str] | None = None,
 ) -> Path | None:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -361,7 +366,7 @@ def _plot_window_summary(
 
     configs = sorted(set(item.config_id for item in series))
     values_by_config: list[np.ndarray] = []
-    labels: list[str] = []
+    tick_labels: list[str] = []
     for config_id in configs:
         trajectory_means: list[float] = []
         for item in series:
@@ -375,7 +380,7 @@ def _plot_window_summary(
                 trajectory_means.append(float(np.mean(item.drift[mask])))
         if trajectory_means:
             values_by_config.append(np.asarray(trajectory_means, dtype=np.float32))
-            labels.append(config_id)
+            tick_labels.append(_legend_label(config_id, labels))
     if not values_by_config:
         return None
     fig, axis = plt.subplots(figsize=(5.5, 4.0), constrained_layout=True)
@@ -385,7 +390,7 @@ def _plot_window_summary(
         if "tick_labels" in inspect.signature(axis.boxplot).parameters
         else "labels"
     )
-    boxplot_kwargs[label_key] = labels
+    boxplot_kwargs[label_key] = tick_labels
     axis.boxplot(values_by_config, **boxplot_kwargs)
     axis.set_ylabel(_ylabel(normalization))
     axis.set_title(f"Mean drift over post-init window [{window_start:g}, {window_end:g}]")
@@ -394,6 +399,12 @@ def _plot_window_summary(
     fig.savefig(output_path, bbox_inches="tight")
     plt.close(fig)
     return output_path
+
+
+def _legend_label(config_id: str, labels: dict[str, str] | None) -> str:
+    if labels is None:
+        return config_id
+    return labels.get(config_id, config_id)
 
 
 def _format_time_axis(axis: Any, time_axis: str) -> None:
@@ -456,6 +467,7 @@ def plot_latent_teacher_drift(
     include_raw_diagnostic: bool = True,
     max_trajectory_length: int | None = None,
     time_axis: str = "fraction",
+    labels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if time_axis not in TIME_AXES:
         raise ValueError(f"time_axis must be one of: {', '.join(TIME_AXES)}")
@@ -470,6 +482,13 @@ def plot_latent_teacher_drift(
     tables = [load_latent_embedding(path) for path in embedding_files]
     if not tables:
         raise ValueError("At least one embeddings file is required.")
+    labels = dict(labels or {})
+    unknown_labels = sorted(set(labels) - {table.config_id for table in tables})
+    if unknown_labels:
+        raise ValueError(
+            f"labels given for unknown config_ids {unknown_labels}; available: "
+            f"{[table.config_id for table in tables]}"
+        )
     if window_end < window_start:
         raise ValueError("window_end must be >= window_start")
     if max_trajectory_length is not None and max_trajectory_length < 1:
@@ -495,6 +514,7 @@ def plot_latent_teacher_drift(
             normalization=normalization,
             spread=spread,
             time_axis=time_axis,
+            labels=labels,
         )
         outputs.append(str(rendered))
         rendered = _plot_spaghetti(
@@ -502,6 +522,7 @@ def plot_latent_teacher_drift(
             output_path=output_root / f"latent_teacher_drift_spaghetti{suffix}.{fmt}",
             normalization=normalization,
             time_axis=time_axis,
+            labels=labels,
         )
         outputs.append(str(rendered))
         rendered_window = _plot_window_summary(
@@ -510,6 +531,7 @@ def plot_latent_teacher_drift(
             normalization=normalization,
             window_start=window_start,
             window_end=window_end,
+            labels=labels,
         )
         if rendered_window is not None:
             outputs.append(str(rendered_window))
@@ -533,6 +555,7 @@ def plot_latent_teacher_drift(
                 normalization="raw",
                 spread=spread,
                 time_axis=time_axis,
+                labels=labels,
             )
             outputs.append(str(rendered))
             raw_outputs.append(str(rendered))

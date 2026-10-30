@@ -24,6 +24,9 @@ DEFAULT_WINDOWS = {
     "fraction": (0.5, 1.0),
     "timesteps": (20.0, 40.0),
 }
+AXIS_LABEL_FONTSIZE = 16
+TICK_LABEL_FONTSIZE = 14
+LEGEND_FONTSIZE = 14
 
 
 @dataclass(frozen=True)
@@ -299,10 +302,11 @@ def _plot_aggregate(
             raise ValueError("spread must be one of: std, minmax")
         axis.fill_between(time, lower, upper, color=color, alpha=0.18, linewidth=0.0)
     _format_time_axis(axis, time_axis)
-    axis.set_ylabel(_ylabel(normalization))
+    axis.set_ylabel(_ylabel(normalization), fontsize=AXIS_LABEL_FONTSIZE)
+    axis.tick_params(axis="both", labelsize=TICK_LABEL_FONTSIZE)
     axis.set_title("Autoregressive latent drift from teacher-forced state")
     axis.grid(alpha=0.25, linewidth=0.6)
-    axis.legend(frameon=False)
+    axis.legend(frameon=False, fontsize=LEGEND_FONTSIZE)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight")
     plt.close(fig)
@@ -340,10 +344,11 @@ def _plot_spaghetti(
             label=label,
         )
     _format_time_axis(axis, time_axis)
-    axis.set_ylabel(_ylabel(normalization))
+    axis.set_ylabel(_ylabel(normalization), fontsize=AXIS_LABEL_FONTSIZE)
+    axis.tick_params(axis="both", labelsize=TICK_LABEL_FONTSIZE)
     axis.set_title("Per-trajectory latent drift from teacher-forced state")
     axis.grid(alpha=0.25, linewidth=0.6)
-    axis.legend(frameon=False)
+    axis.legend(frameon=False, fontsize=LEGEND_FONTSIZE)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight")
     plt.close(fig)
@@ -392,7 +397,8 @@ def _plot_window_summary(
     )
     boxplot_kwargs[label_key] = tick_labels
     axis.boxplot(values_by_config, **boxplot_kwargs)
-    axis.set_ylabel(_ylabel(normalization))
+    axis.set_ylabel(_ylabel(normalization), fontsize=AXIS_LABEL_FONTSIZE)
+    axis.tick_params(axis="both", labelsize=TICK_LABEL_FONTSIZE)
     axis.set_title(f"Mean drift over post-init window [{window_start:g}, {window_end:g}]")
     axis.grid(axis="y", alpha=0.25, linewidth=0.6)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -409,11 +415,11 @@ def _legend_label(config_id: str, labels: dict[str, str] | None) -> str:
 
 def _format_time_axis(axis: Any, time_axis: str) -> None:
     if time_axis == "fraction":
-        axis.set_xlabel("Normalized trajectory time")
+        axis.set_xlabel("Normalized trajectory time", fontsize=AXIS_LABEL_FONTSIZE)
         axis.set_xlim(0.0, 1.0)
         return
     axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)
-    axis.set_xlabel("timesteps since crack init")
+    axis.set_xlabel("timesteps since crack init", fontsize=AXIS_LABEL_FONTSIZE)
 
 
 def _ylabel(normalization: str) -> str:

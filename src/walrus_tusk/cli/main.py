@@ -11,7 +11,10 @@ from walrus_tusk.cli.add_latent_column import run_add_latent_column
 from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.cli.inspect_latents import inspect_latents
 from walrus_tusk.cli.plot_latent_projection import run_plot_latent_projection
-from walrus_tusk.cli.plot_latent_teacher_drift import run_plot_latent_teacher_drift
+from walrus_tusk.cli.plot_latent_teacher_drift import (
+    _parse_labels,
+    run_plot_latent_teacher_drift,
+)
 from walrus_tusk.cli.plot_latent_velocity import run_plot_latent_velocity
 from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
 from walrus_tusk.cli.probe_latent_decodability import run_probe_latent_decodability
@@ -530,6 +533,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Skip the extra raw latent_l2_to_teacher aggregate when normalized.",
     )
+    teacher_drift_parser.add_argument(
+        "--label",
+        dest="labels",
+        action="append",
+        default=None,
+        metavar="CONFIG_ID=LABEL",
+        help=(
+            "Legend label for a config_id; matplotlib mathtext is supported, e.g. "
+            "--label 'my_config=$M_{\\phi \\mathcal{H}}$'. Can be repeated. "
+            "Unlabeled configs use their config_id."
+        ),
+    )
     teacher_drift_parser.set_defaults(
         include_raw_diagnostic=True,
         handler=_handle_plot_latent_teacher_drift,
@@ -903,6 +918,7 @@ def _handle_plot_latent_teacher_drift(args: argparse.Namespace) -> None:
         include_raw_diagnostic=args.include_raw_diagnostic,
         max_trajectory_length=args.max_trajectory_length,
         time_axis=args.time_axis,
+        labels=_parse_labels(args.labels),
     )
     print("Latent teacher-drift plotting complete")
     for key, value in result.items():

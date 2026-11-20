@@ -86,8 +86,12 @@ def _ensure_walrus_test_split(converted_root: Path) -> None:
     test_dir = data_root / "test"
     if not valid_dir.exists() or test_dir.exists():
         return
+    if test_dir.is_symlink():
+        # Dangling link, e.g. an absolute link created on another machine.
+        test_dir.unlink()
     try:
-        test_dir.symlink_to(valid_dir, target_is_directory=True)
+        # Relative target so the link stays valid when the tree is copied or moved.
+        test_dir.symlink_to(valid_dir.name, target_is_directory=True)
     except OSError:
         shutil.copytree(valid_dir, test_dir)
 

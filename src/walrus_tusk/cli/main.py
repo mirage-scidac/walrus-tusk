@@ -10,14 +10,11 @@ from walrus_tusk import render_rollout_video
 from walrus_tusk.cli.add_latent_column import run_add_latent_column
 from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.cli.inspect_latents import inspect_latents
-from walrus_tusk.cli.plot_latent_projection import run_plot_latent_projection
-from walrus_tusk.cli.plot_latent_teacher_drift import (
-    _parse_labels,
-    run_plot_latent_teacher_drift,
-)
-from walrus_tusk.cli.plot_latent_velocity import run_plot_latent_velocity
+from walrus_tusk.cli import plot_latent_projection as plot_latent_projection_cli
+from walrus_tusk.cli import plot_latent_teacher_drift as plot_latent_teacher_drift_cli
+from walrus_tusk.cli import plot_latent_velocity as plot_latent_velocity_cli
+from walrus_tusk.cli import probe_latent_decodability as probe_latent_decodability_cli
 from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
-from walrus_tusk.cli.probe_latent_decodability import run_probe_latent_decodability
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
@@ -100,7 +97,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--visualization-field",
         "--visualization_field",
         dest="visualization_field",
-        default="damage",
+        default=None,
+        help="Predicted field to render. Defaults to the first variable field.",
     )
     clean_rollout_parser.set_defaults(handler=_handle_clean_rollout)
 
@@ -255,300 +253,29 @@ def build_parser() -> argparse.ArgumentParser:
         "plot-latent-projection",
         help="Plot PCA/UMAP projections from latent embedding .npz files",
     )
-    latent_plot_parser.add_argument(
-        "embedding_files",
-        nargs="+",
-        help="One or more .npz files produced by extract-latents",
-    )
-    latent_plot_parser.add_argument(
-        "--output-dir",
-        required=True,
-        help="Directory where projection figures are written",
-    )
-    latent_plot_parser.add_argument(
-        "--physical-column",
-        default=None,
-        help=(
-            "Numeric column used for physical-color plots, e.g. damage_mae, "
-            "damage_rmse, damage_max, g_c_mean. Use `walrus-tusk inspect-latents "
-            "<file.npz>` to list columns. If omitted, a default available physical "
-            "column is selected."
-        ),
-    )
-    latent_plot_parser.add_argument(
-        "--format",
-        dest="formats",
-        action="append",
-        default=None,
-        help="Output format, e.g. pdf or png. Can be repeated. Defaults to pdf.",
-    )
-    latent_plot_parser.add_argument(
-        "--no-umap",
-        action="store_true",
-        help="Only render PCA plots; by default UMAP is rendered when umap-learn is installed.",
-    )
-    latent_plot_parser.add_argument(
-        "--random-state",
-        type=int,
-        default=0,
-        help="Random seed for UMAP when rendered",
-    )
-    latent_plot_parser.add_argument(
-        "--embedding-kind",
-        choices=["all", "autoregressive", "teacher_forced"],
-        default="autoregressive",
-        help=(
-            "Rows to plot in trajectory, timestep, and physical-color plots. "
-            "Default autoregressive plots rollout-context rows. The separate "
-            "embedding-kind plot still shows both row types when present."
-        ),
-    )
-    latent_plot_parser.add_argument(
-        "--projection-fit-kind",
-        choices=["auto", "all", "autoregressive", "teacher_forced"],
-        default="auto",
-        help=(
-            "Rows used to fit the PCA/UMAP coordinate system before transforming "
-            "the plotted rows. auto fits teacher_forced rows when paired "
-            "embeddings are present."
-        ),
-    )
-    latent_plot_parser.add_argument(
-        "--crack-init-delta-cutoff",
-        type=float,
-        default=0.02,
-        help=(
-            "Cutoff for delta_d_max used to split latent points into "
-            "pre-crack-init and post-crack-init plots. Defaults to 0.02."
-        ),
-    )
-    latent_plot_parser.add_argument(
-        "--max-trajectory-length",
-        type=int,
-        default=None,
-        help=(
-            "Maximum number of timesteps to keep from each trajectory before "
-            "fitting and plotting projections. If omitted, full trajectories are used."
-        ),
-    )
-    latent_plot_parser.add_argument(
-        "--descr",
-        default=None,
-        help=(
-            "Short description appended to manuscript-ready figure filenames, "
-            "e.g. a run or dataset label."
-        ),
-    )
-    latent_plot_parser.add_argument(
-        "--highlight-trajectory",
-        default=None,
-        help=(
-            "Validation trajectory to draw as a curve on the manuscript PCA/UMAP "
-            "figures, e.g. 001. Matches trajectory_id exactly, or by its trailing "
-            "number. Dashed before crack init, solid after."
-        ),
-    )
+    plot_latent_projection_cli.add_arguments(latent_plot_parser)
     latent_plot_parser.set_defaults(handler=_handle_plot_latent_projection)
 
     probe_parser = subparsers.add_parser(
         "probe-latent-decodability",
         help="Fit simple linear probes from latent embeddings to physical targets",
     )
-    probe_parser.add_argument("embedding_files", nargs="+")
-    probe_parser.add_argument("--output-csv", default=None, help="Optional CSV path for probe results")
-    probe_parser.add_argument(
-        "--continuous-target",
-        default=None,
-        help=(
-            "Numeric target column for linear regression, e.g. damage_mae, "
-            "damage_max, g_c_mean. Use `walrus-tusk inspect-latents <file.npz>` "
-            "to list columns. If omitted, a default available physical column is selected."
-        ),
-    )
-    probe_parser.add_argument(
-        "--initiation-column",
-        default=None,
-        help=(
-            "Numeric column used with --initiation-threshold to create a binary "
-            "pre/post label, e.g. damage_max or damage_mae."
-        ),
-    )
-    probe_parser.add_argument(
-        "--initiation-threshold",
-        type=float,
-        default=None,
-        help="Threshold for --initiation-column. Both flags are required for binary metrics.",
-    )
-    probe_parser.add_argument(
-        "--test-fraction",
-        type=float,
-        default=0.25,
-        help="Fraction of trajectories held out for testing.",
-    )
-    probe_parser.add_argument("--random-state", type=int, default=0, help="Random seed for trajectory split")
+    probe_latent_decodability_cli.add_arguments(probe_parser)
     probe_parser.set_defaults(handler=_handle_probe_latent_decodability)
 
     velocity_parser = subparsers.add_parser(
         "plot-latent-velocity",
         help="Plot latent step-to-step displacement over rollout time",
     )
-    velocity_parser.add_argument("embedding_files", nargs="+")
-    velocity_parser.add_argument("--output", default=None, help="Output image path for the legacy per-config plot, e.g. velocity.png")
-    velocity_parser.add_argument("--output-dir", default=None, help="Directory for aggregate/spaghetti velocity figures")
-    velocity_parser.add_argument(
-        "--max-trajectories",
-        type=int,
-        default=4,
-        help="Maximum number of trajectories plotted per embedding file.",
-    )
-    velocity_parser.add_argument(
-        "--initiation-column",
-        default=None,
-        help=(
-            "Optional numeric column used with --initiation-threshold to draw "
-            "vertical pre/post markers, e.g. damage_max or damage_mae."
-        ),
-    )
-    velocity_parser.add_argument(
-        "--initiation-threshold",
-        type=float,
-        default=None,
-        help="Threshold for --initiation-column. Both flags are required for markers.",
-    )
-    velocity_parser.add_argument(
-        "--align-to-crack-init",
-        action="store_true",
-        help="Recenter aggregate/spaghetti plots at the first delta_d_max crossing.",
-    )
-    velocity_parser.add_argument(
-        "--crack-init-delta-cutoff",
-        type=float,
-        default=0.02,
-        help="First delta_d_max >= this value defines crack init for velocity alignment.",
-    )
-    velocity_parser.add_argument(
-        "--spread",
-        choices=["std", "minmax"],
-        default="std",
-        help="Band shown around each aggregate mean curve. Defaults to std.",
-    )
-    velocity_parser.add_argument("--window-start", type=float, default=20.0)
-    velocity_parser.add_argument("--window-end", type=float, default=40.0)
-    velocity_parser.add_argument(
-        "--max-trajectory-length",
-        type=int,
-        default=None,
-        help=(
-            "Maximum trajectory window to keep. With --align-to-crack-init, "
-            "this is interpreted as timesteps after crack initiation."
-        ),
-    )
-    velocity_parser.add_argument(
-        "--format",
-        dest="formats",
-        action="append",
-        default=None,
-        help="Output format for --output-dir figures. Can be repeated. Defaults to pdf.",
-    )
-    velocity_parser.add_argument(
-        "--embedding-kind",
-        choices=["all", "autoregressive", "teacher_forced"],
-        default="autoregressive",
-        help="Rows used to compute latent velocity. Defaults to autoregressive.",
-    )
+    plot_latent_velocity_cli.add_arguments(velocity_parser)
     velocity_parser.set_defaults(handler=_handle_plot_latent_velocity)
 
     teacher_drift_parser = subparsers.add_parser(
         "plot-latent-teacher-drift",
         help="Plot autoregressive latent drift from teacher-forced state",
     )
-    teacher_drift_parser.add_argument("embedding_files", nargs="+")
-    teacher_drift_parser.add_argument(
-        "--output-dir",
-        required=True,
-        help="Directory where figures are written",
-    )
-    teacher_drift_parser.add_argument(
-        "--crack-init-delta-cutoff",
-        type=float,
-        default=0.02,
-        help="First delta_d_max greater than this value defines crack init.",
-    )
-    teacher_drift_parser.add_argument(
-        "--normalization",
-        choices=["raw", "teacher-norm", "teacher-step"],
-        default="teacher-step",
-        help=(
-            "How to normalize latent_l2_to_teacher. teacher-step divides by "
-            "each trajectory's average teacher-forced latent step size."
-        ),
-    )
-    teacher_drift_parser.add_argument(
-        "--spread",
-        choices=["std", "minmax"],
-        default="std",
-        help="Band shown around each mean curve. Defaults to std.",
-    )
-    teacher_drift_parser.add_argument(
-        "--time-axis",
-        choices=["fraction", "timesteps"],
-        default="fraction",
-        help=(
-            "x-axis for drift plots. fraction rescales each trajectory so 0 is "
-            "crack init and 1 is its final (failure) timestep. timesteps uses "
-            "timesteps since crack init. Defaults to fraction."
-        ),
-    )
-    teacher_drift_parser.add_argument(
-        "--window-start",
-        type=float,
-        default=None,
-        help="Summary window start in --time-axis units. Defaults to 0.5 (fraction) or 20 (timesteps).",
-    )
-    teacher_drift_parser.add_argument(
-        "--window-end",
-        type=float,
-        default=None,
-        help="Summary window end in --time-axis units. Defaults to 1.0 (fraction) or 40 (timesteps).",
-    )
-    teacher_drift_parser.add_argument(
-        "--max-trajectory-length",
-        type=int,
-        default=None,
-        help=(
-            "Maximum number of timesteps after crack initiation to keep. "
-            "Requires --time-axis timesteps."
-        ),
-    )
-    teacher_drift_parser.add_argument(
-        "--format",
-        dest="formats",
-        action="append",
-        default=None,
-        help="Output format, e.g. pdf or png. Can be repeated. Defaults to pdf.",
-    )
-    teacher_drift_parser.add_argument(
-        "--no-raw-diagnostic",
-        dest="include_raw_diagnostic",
-        action="store_false",
-        help="Skip the extra raw latent_l2_to_teacher aggregate when normalized.",
-    )
-    teacher_drift_parser.add_argument(
-        "--label",
-        dest="labels",
-        action="append",
-        default=None,
-        metavar="CONFIG_ID=LABEL",
-        help=(
-            "Legend label for a config_id; matplotlib mathtext is supported, e.g. "
-            "--label 'my_config=$M_{\\phi \\mathcal{H}}$'. Can be repeated. "
-            "Unlabeled configs use their config_id."
-        ),
-    )
-    teacher_drift_parser.set_defaults(
-        include_raw_diagnostic=True,
-        handler=_handle_plot_latent_teacher_drift,
-    )
+    plot_latent_teacher_drift_cli.add_arguments(teacher_drift_parser)
+    teacher_drift_parser.set_defaults(handler=_handle_plot_latent_teacher_drift)
     return parser
 
 
@@ -845,81 +572,28 @@ def _handle_plot_rollout_fields(args: argparse.Namespace) -> None:
 
 
 def _handle_plot_latent_projection(args: argparse.Namespace) -> None:
-    result = run_plot_latent_projection(
-        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
-        output_dir=Path(args.output_dir).expanduser().resolve(),
-        physical_column=args.physical_column,
-        formats=args.formats,
-        include_umap=not args.no_umap,
-        random_state=args.random_state,
-        embedding_kind=args.embedding_kind,
-        projection_fit_kind=args.projection_fit_kind,
-        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
-        max_trajectory_length=args.max_trajectory_length,
-        descr=args.descr,
-        highlight_trajectory=args.highlight_trajectory,
-    )
+    result = plot_latent_projection_cli.run_from_args(args)
     print("Latent projection plotting complete")
     for key, value in result.items():
         print(f"{key}: {value}")
 
 
 def _handle_probe_latent_decodability(args: argparse.Namespace) -> None:
-    result = run_probe_latent_decodability(
-        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
-        output_csv=(
-            Path(args.output_csv).expanduser().resolve()
-            if args.output_csv is not None
-            else None
-        ),
-        continuous_target=args.continuous_target,
-        initiation_column=args.initiation_column,
-        initiation_threshold=args.initiation_threshold,
-        test_fraction=args.test_fraction,
-        random_state=args.random_state,
-    )
+    result = probe_latent_decodability_cli.run_from_args(args)
     print("Latent decodability probe complete")
     for key, value in result.items():
         print(f"{key}: {value}")
 
 
 def _handle_plot_latent_velocity(args: argparse.Namespace) -> None:
-    result = run_plot_latent_velocity(
-        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
-        output_path=Path(args.output).expanduser().resolve() if args.output else None,
-        output_dir=Path(args.output_dir).expanduser().resolve() if args.output_dir else None,
-        max_trajectories=args.max_trajectories,
-        initiation_column=args.initiation_column,
-        initiation_threshold=args.initiation_threshold,
-        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
-        align_to_crack_init=args.align_to_crack_init,
-        spread=args.spread,
-        window_start=args.window_start,
-        window_end=args.window_end,
-        formats=args.formats,
-        embedding_kind=args.embedding_kind,
-        max_trajectory_length=args.max_trajectory_length,
-    )
+    result = plot_latent_velocity_cli.run_from_args(args)
     print("Latent velocity plotting complete")
     for key, value in result.items():
         print(f"{key}: {value}")
 
 
 def _handle_plot_latent_teacher_drift(args: argparse.Namespace) -> None:
-    result = run_plot_latent_teacher_drift(
-        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
-        output_dir=Path(args.output_dir).expanduser().resolve(),
-        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
-        normalization=args.normalization,
-        spread=args.spread,
-        window_start=args.window_start,
-        window_end=args.window_end,
-        formats=args.formats,
-        include_raw_diagnostic=args.include_raw_diagnostic,
-        max_trajectory_length=args.max_trajectory_length,
-        time_axis=args.time_axis,
-        labels=_parse_labels(args.labels),
-    )
+    result = plot_latent_teacher_drift_cli.run_from_args(args)
     print("Latent teacher-drift plotting complete")
     for key, value in result.items():
         print(f"{key}: {value}")

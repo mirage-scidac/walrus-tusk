@@ -4,6 +4,7 @@ from walrus_tusk.api import RolloutVisualization, render_rollout_video, render_r
 from walrus_tusk.cli.finetune import run_finetune
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.core.dataset_selector import DatasetSelector, HDF5Layout, PredictionSample
+from walrus_tusk.core.latent_events import EventSpec, load_event_spec
 from walrus_tusk.core.latent_extraction import extract_latents
 from walrus_tusk.core.latent_probe import probe_latent_decodability
 from walrus_tusk.core.latent_projection import plot_latent_projection
@@ -16,6 +17,7 @@ from walrus_tusk.core.rollout_runner import rollout, run_rollout_from_checkpoint
 
 __all__ = [
     "DatasetSelector",
+    "EventSpec",
     "HDF5Layout",
     "PredictionSample",
     "RolloutResult",
@@ -24,6 +26,7 @@ __all__ = [
     "core",
     "export_model_bundle",
     "extract_latents",
+    "load_event_spec",
     "plot_latent_projection",
     "plot_latent_teacher_drift",
     "plot_latent_velocity",

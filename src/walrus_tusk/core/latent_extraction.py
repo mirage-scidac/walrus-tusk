@@ -17,12 +17,69 @@ from walrus_tusk.core.clean_rollout import (
     _configured_field_names,
     _input_steps_from_predictor,
     _prediction_horizon,
-    _select_grouped_pff_sample,
-    _uses_grouped_pff_layout,
+    _select_grouped_well_sample,
+    _uses_grouped_well_layout,
     discover_trajectory_files,
 )
 from walrus_tusk.core.dataset_selector import DatasetSelector, PredictionSample
 from walrus_tusk.core.predictor import WalrusPredictor
+
+
+def _git_commit(path: Path) -> str | None:
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = completed.stdout.strip()
+    return commit or None
+
+
+def _git_dirty(path: Path) -> bool | None:
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(path), "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    return bool(completed.stdout.strip())
+
+
+def _package_provenance(module_name: str) -> dict[str, Any]:
+    """Best-effort version and git state for an imported package."""
+
+    from importlib import metadata as importlib_metadata
+
+    info: dict[str, Any] = {"version": None, "git_commit": None, "git_dirty": None}
+    distribution = module_name.replace("_", "-")
+    for candidate in (distribution, module_name):
+        try:
+            info["version"] = importlib_metadata.version(candidate)
+            break
+        except importlib_metadata.PackageNotFoundError:
+            continue
+    spec = importlib.util.find_spec(module_name)
+    if spec is not None and spec.origin:
+        package_dir = Path(spec.origin).resolve().parent
+        info["git_commit"] = _git_commit(package_dir)
+        if info["git_commit"] is not None:
+            info["git_dirty"] = _git_dirty(package_dir)
+    return info
 
 
 LATENT_SOURCE = "processor_output"
@@ -110,8 +167,8 @@ def _load_sample(
     constant_field_names: tuple[str, ...],
     layout_path: Path | None,
 ) -> PredictionSample:
-    if layout_path is None and _uses_grouped_pff_layout(trajectory_path):
-        return _select_grouped_pff_sample(
+    if layout_path is None and _uses_grouped_well_layout(trajectory_path):
+        return _select_grouped_well_sample(
             trajectory_path,
             input_steps=input_steps,
             variable_field_names=variable_field_names,
@@ -176,13 +233,6 @@ def _physical_summaries(
             summaries[f"{name}_mean"] = field_mean
             summaries[f"{name}_max"] = field_max
     summaries.update(
-        _damage_delta_summaries(
-            sample,
-            variable_field_names=variable_field_names,
-            steps=steps,
-        )
-    )
-    summaries.update(
         _constant_summary(
             sample,
             constant_field_names=constant_field_names,
@@ -190,50 +240,6 @@ def _physical_summaries(
         )
     )
     return summaries
-
-
-def _damage_delta_summaries(
-    sample: PredictionSample,
-    *,
-    variable_field_names: tuple[str, ...],
-    steps: int,
-) -> dict[str, np.ndarray]:
-    if not sample.reference_fields:
-        return {}
-    damage_name = next(
-        (
-            candidate
-            for candidate in ("damage", "d")
-            if candidate in sample.reference_fields and candidate in variable_field_names
-        ),
-        None,
-    )
-    if damage_name is None:
-        return {}
-    reference = np.asarray(
-        sample.reference_fields[damage_name],
-        dtype=np.float32,
-    )[:, :steps]
-    input_fields = np.asarray(sample.input_fields, dtype=np.float32)
-    if reference.ndim < 2 or input_fields.ndim < 3:
-        return {}
-    if reference.shape[0] != 1 or input_fields.shape[0] != 1:
-        raise ValueError("delta_d_max extraction expects one trajectory per sample.")
-    damage_index = variable_field_names.index(damage_name)
-    if damage_index >= input_fields.shape[-1]:
-        raise ValueError(
-            f"Cannot compute delta_d_max: field {damage_name!r} is not present "
-            "on the input field channel axis."
-        )
-    previous = np.take(input_fields[:, -1], damage_index, axis=-1)
-    frames = np.concatenate([previous[:, None], reference], axis=1)
-    deltas = np.abs(np.diff(frames, axis=1))[0]
-    reduce_axes = tuple(range(1, deltas.ndim))
-    if not reduce_axes:
-        values = deltas
-    else:
-        values = np.nanmax(deltas, axis=reduce_axes)
-    return {"delta_d_max": values.astype(np.float32, copy=False)}
 
 
 def _prediction_error_summaries(
@@ -692,6 +698,10 @@ def extract_latents(
         "custom_metrics": [spec for spec, _metric in loaded_custom_metrics],
         "include_teacher_forced": include_teacher_forced,
         "save_every_trajectories": save_every_trajectories,
+        "provenance": {
+            "walrus_tusk": _package_provenance("walrus_tusk"),
+            "walrus": _package_provenance("walrus"),
+        },
     }
     rows = _initial_rows()
     existing_metadata: dict[str, Any] = {}

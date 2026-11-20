@@ -66,7 +66,7 @@ def _render_walrus_dump_visualizations(
     *,
     rollout_result: dict[str, Any],
     visualization_formats: set[str],
-    visualization_field: str,
+    visualization_field: str | None,
 ) -> bool:
     output_dir_raw = rollout_result.get("output_dir")
     if not isinstance(output_dir_raw, str) or not output_dir_raw:
@@ -89,6 +89,19 @@ def _render_walrus_dump_visualizations(
             log=_log,
         )
     )
+
+
+def _resolved_visualization_field(pipeline_cfg: dict[str, Any], walrus_cfg: Any) -> str | None:
+    """Configured visualization field, else the first variable field of the rendered config."""
+
+    configured = pipeline_cfg.get("visualization_field")
+    if configured:
+        return str(configured)
+    try:
+        names = list(walrus_cfg.data.variable_field_names)
+    except (AttributeError, KeyError, TypeError):
+        return None
+    return str(names[0]) if names else None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -128,7 +141,7 @@ def run_finetune(
     generate_rollout_visuals_after_train = bool(
         pipeline_cfg.get("generate_rollout_visuals_after_train", True)
     )
-    visualization_field = str(pipeline_cfg.get("visualization_field", "damage"))
+    visualization_field = _resolved_visualization_field(pipeline_cfg, rendered.walrus_cfg)
     visualization_formats = rollout_visualization_formats(pipeline_cfg)
 
     _log("handing off to Walrus Trainer")

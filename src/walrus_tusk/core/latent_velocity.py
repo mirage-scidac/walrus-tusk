@@ -7,8 +7,8 @@ from typing import Any, Iterable
 
 import numpy as np
 
+from walrus_tusk.core.latent_events import EventSpec, event_timestep
 from walrus_tusk.core.latent_projection import (
-    CRACK_INIT_DELTA_COLUMN,
     LatentEmbeddingTable,
     load_latent_embedding,
 )
@@ -88,30 +88,14 @@ def _initiation_timestep(
     return float(table.timestep[indices[crosses[0]]])
 
 
-def _crack_init_timestep(
-    table: LatentEmbeddingTable,
-    trajectory_id: str,
-    *,
-    crack_init_delta_cutoff: float,
-    embedding_kind: str = AUTOREGRESSIVE_KIND,
-) -> float | None:
-    return _initiation_timestep(
-        table,
-        trajectory_id,
-        initiation_column=CRACK_INIT_DELTA_COLUMN,
-        initiation_threshold=crack_init_delta_cutoff,
-        embedding_kind=embedding_kind,
-    )
-
-
 def _collect_velocity_series(
     tables: list[LatentEmbeddingTable],
     *,
-    align_to_crack_init: bool,
-    crack_init_delta_cutoff: float,
+    event: EventSpec | None,
     embedding_kind: str,
     max_trajectory_length: int | None = None,
 ) -> tuple[list[_VelocitySeries], dict[str, list[str]]]:
+    """Per-trajectory velocity series, aligned to the event when one is given."""
     if max_trajectory_length is not None and max_trajectory_length < 1:
         raise ValueError("max_trajectory_length must be at least 1 when provided.")
     series: list[_VelocitySeries] = []
@@ -128,11 +112,11 @@ def _collect_velocity_series(
                 skipped[table.config_id].append(trajectory_id)
                 continue
             relative_timestep = None
-            if align_to_crack_init:
-                tau = _crack_init_timestep(
+            if event is not None:
+                tau = event_timestep(
                     table,
                     trajectory_id,
-                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    event,
                     embedding_kind=embedding_kind,
                 )
                 if tau is None:
@@ -140,7 +124,7 @@ def _collect_velocity_series(
                     continue
                 relative_timestep = timestep - tau
             if max_trajectory_length is not None:
-                x = relative_timestep if align_to_crack_init else timestep
+                x = relative_timestep if relative_timestep is not None else timestep
                 mask = (
                     (x >= 0)
                     & (x <= max_trajectory_length)
@@ -302,6 +286,7 @@ def _plot_aggregate(
     output_path: Path,
     spread: str,
     use_relative_time: bool,
+    event_label: str | None = None,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -324,8 +309,8 @@ def _plot_aggregate(
         axis.fill_between(time, lower, upper, color=color, alpha=0.18, linewidth=0.0)
     if use_relative_time:
         axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)
-        axis.set_xlabel("timesteps since crack init")
-        title = "Latent velocity aligned to crack initiation"
+        axis.set_xlabel(f"timesteps since {event_label}")
+        title = f"Latent velocity aligned to {event_label}"
     else:
         axis.set_xlabel("timestep")
         title = "Latent velocity over rollout time"
@@ -344,6 +329,7 @@ def _plot_spaghetti(
     series: list[_VelocitySeries],
     output_path: Path,
     use_relative_time: bool,
+    event_label: str | None = None,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -368,7 +354,7 @@ def _plot_spaghetti(
         )
     if use_relative_time:
         axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)
-        axis.set_xlabel("timesteps since crack init")
+        axis.set_xlabel(f"timesteps since {event_label}")
     else:
         axis.set_xlabel("timestep")
     axis.set_ylabel("latent velocity")
@@ -438,8 +424,7 @@ def plot_latent_velocity(
     max_trajectories: int = 4,
     initiation_column: str | None = None,
     initiation_threshold: float | None = None,
-    crack_init_delta_cutoff: float = 0.02,
-    align_to_crack_init: bool = False,
+    event: EventSpec | None = None,
     spread: str = "std",
     window_start: float = 20.0,
     window_end: float = 40.0,
@@ -447,6 +432,12 @@ def plot_latent_velocity(
     embedding_kind: str = AUTOREGRESSIVE_KIND,
     max_trajectory_length: int | None = None,
 ) -> dict[str, Any]:
+    """Plot latent step-to-step velocity.
+
+    output_path: legacy per-config grid; initiation_column/threshold draw markers.
+    output_dir: aggregate, spaghetti, and (with an event) window-summary figures.
+        When ``event`` is given, series are aligned to each trajectory's event.
+    """
     if max_trajectories < 1:
         raise ValueError("max_trajectories must be >= 1")
     if max_trajectory_length is not None and max_trajectory_length < 1:
@@ -487,27 +478,30 @@ def plot_latent_velocity(
         output_root = Path(output_dir).expanduser().resolve()
         series, skipped = _collect_velocity_series(
             tables,
-            align_to_crack_init=align_to_crack_init,
-            crack_init_delta_cutoff=crack_init_delta_cutoff,
+            event=event,
             embedding_kind=embedding_kind,
             max_trajectory_length=max_trajectory_length,
         )
         for fmt in normalized_formats:
-            suffix = "_since_crack_init" if align_to_crack_init else ""
+            aligned = event is not None
+            suffix = f"_since_{event.slug}" if event is not None else ""
+            event_label = event.label if event is not None else None
             rendered = _plot_aggregate(
                 series=series,
                 output_path=output_root / f"latent_velocity{suffix}.{fmt}",
                 spread=spread,
-                use_relative_time=align_to_crack_init,
+                use_relative_time=aligned,
+                event_label=event_label,
             )
             output_paths.append(str(rendered))
             rendered = _plot_spaghetti(
                 series=series,
                 output_path=output_root / f"latent_velocity_spaghetti{suffix}.{fmt}",
-                use_relative_time=align_to_crack_init,
+                use_relative_time=aligned,
+                event_label=event_label,
             )
             output_paths.append(str(rendered))
-            if align_to_crack_init:
+            if aligned:
                 rendered_window = _plot_window_summary(
                     series=series,
                     output_path=output_root / f"latent_velocity_window_summary.{fmt}",
@@ -528,8 +522,8 @@ def plot_latent_velocity(
             if initiation_column is not None and initiation_threshold is not None
             else None
         ),
-        "align_to_crack_init": align_to_crack_init,
-        "crack_init_delta_cutoff": crack_init_delta_cutoff,
+        "aligned_to_event": event is not None and output_dir is not None,
+        "event": event.to_dict() if event is not None else None,
         "spread": spread,
         "window_start": window_start,
         "window_end": window_end,

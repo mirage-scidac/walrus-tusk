@@ -103,10 +103,29 @@ def resolve_dump_field_names(manifest: dict[str, Any]) -> list[str]:
     return field_names
 
 
+def resolve_visualization_field(
+    *,
+    manifest: dict[str, Any] | None,
+    visualization_field: str | None,
+) -> str:
+    """Return the requested field, or the first variable field when None."""
+
+    if visualization_field:
+        return str(visualization_field)
+    if manifest is None:
+        raise ValueError(
+            "Rollout visualization requires a manifest with variable_field_names or a resolvable effective config."
+        )
+    variable_field_names = resolve_dump_field_names(manifest)
+    if not variable_field_names:
+        raise ValueError("No variable fields are available to visualize.")
+    return variable_field_names[0]
+
+
 def visualization_channel_index(
     *,
     manifest: dict[str, Any] | None,
-    visualization_field: str,
+    visualization_field: str | None,
     default_channel_on_missing_fields: bool = False,
     log: Callable[[str], None] | None = None,
 ) -> int:
@@ -118,6 +137,8 @@ def visualization_channel_index(
         log("Ignoring deprecated default_channel_on_missing_fields=True; channel order is required.")
 
     variable_field_names = resolve_dump_field_names(manifest)
+    if visualization_field is None:
+        return 0
     if visualization_field not in variable_field_names:
         raise ValueError(
             f"Field {visualization_field!r} is not in effective config variable_field_names: "

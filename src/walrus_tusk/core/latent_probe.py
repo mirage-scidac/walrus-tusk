@@ -7,7 +7,7 @@ from typing import Any, Iterable
 
 import numpy as np
 
-from walrus_tusk.core.latent_projection import DEFAULT_PHYSICAL_COLUMNS, LatentEmbeddingTable, load_latent_embedding
+from walrus_tusk.core.latent_projection import LatentEmbeddingTable, load_latent_embedding
 
 
 @dataclass(frozen=True)
@@ -23,20 +23,26 @@ class ProbeResult:
     status: str
 
 
-def _choose_continuous_target(table: LatentEmbeddingTable, requested: str | None) -> str:
-    if requested is not None:
-        if requested not in table.columns:
-            raise KeyError(
-                f"Continuous target {requested!r} not found in {table.path}. "
-                f"Available columns: {sorted(table.columns)}"
-            )
-        return requested
-    for candidate in DEFAULT_PHYSICAL_COLUMNS:
-        if candidate in table.columns:
-            return candidate
-    raise ValueError(
-        f"No default physical target found in {table.path}. Available columns: {sorted(table.columns)}"
+def _numeric_columns(table: LatentEmbeddingTable) -> list[str]:
+    return sorted(
+        name
+        for name, values in table.columns.items()
+        if np.issubdtype(np.asarray(values).dtype, np.number)
     )
+
+
+def _choose_continuous_target(table: LatentEmbeddingTable, requested: str | None) -> str:
+    if requested is None:
+        raise ValueError(
+            "A continuous target column is required (--continuous-target). "
+            f"Numeric columns in {table.path}: {_numeric_columns(table)}"
+        )
+    if requested not in table.columns:
+        raise KeyError(
+            f"Continuous target {requested!r} not found in {table.path}. "
+            f"Numeric columns: {_numeric_columns(table)}"
+        )
+    return requested
 
 
 def _trajectory_split(

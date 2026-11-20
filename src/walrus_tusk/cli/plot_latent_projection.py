@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
+from walrus_tusk.cli._latent_event_args import add_event_arguments, event_from_args
+from walrus_tusk.core.latent_events import EventSpec
 from walrus_tusk.core.latent_projection import plot_latent_projection
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser("Plot 2D projections of latent embedding files")
+def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "embedding_files",
         nargs="+",
@@ -16,12 +18,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", required=True, help="Directory where projection figures are written")
     parser.add_argument(
         "--physical-column",
+        dest="physical_columns",
+        action="append",
         default=None,
         help=(
-            "Numeric column used for physical-color plots, e.g. damage_mae, "
-            "damage_rmse, damage_max, g_c_mean. Use `walrus-tusk inspect-latents "
-            "<file.npz>` to list columns in a file. If omitted, a default available "
-            "physical column is selected."
+            "Numeric column used for a physical-color plot, e.g. <field>_mae or "
+            "<field>_max. Can be repeated. Use `walrus-tusk inspect-latents "
+            "<file.npz>` to list columns. If omitted, only paired_latent_l2 is "
+            "plotted when present."
         ),
     )
     parser.add_argument(
@@ -58,15 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--crack-init-delta-cutoff",
-        type=float,
-        default=0.02,
-        help=(
-            "Cutoff for delta_d_max used to split latent points into "
-            "pre-crack-init and post-crack-init plots. Defaults to 0.02."
-        ),
-    )
-    parser.add_argument(
         "--max-trajectory-length",
         type=int,
         default=None,
@@ -89,9 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Validation trajectory to draw as a curve on the manuscript PCA/UMAP "
             "figures, e.g. 001. Matches trajectory_id exactly, or by its trailing "
-            "number. Dashed before crack init, solid after."
+            "number. A star marks its first post-event point when an event is given."
         ),
     )
+    add_event_arguments(parser)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser("Plot 2D projections of latent embedding files")
+    add_arguments(parser)
     return parser
 
 
@@ -99,49 +100,53 @@ def run_plot_latent_projection(
     *,
     embedding_files: list[Path],
     output_dir: Path,
-    physical_column: str | None = None,
+    physical_columns: list[str] | None = None,
     formats: list[str] | None = None,
     include_umap: bool = True,
     random_state: int = 0,
     embedding_kind: str = "autoregressive",
     projection_fit_kind: str = "auto",
-    crack_init_delta_cutoff: float = 0.02,
+    event: EventSpec | None = None,
     max_trajectory_length: int | None = None,
     descr: str | None = None,
     highlight_trajectory: str | None = None,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     return plot_latent_projection(
         embedding_files=embedding_files,
         output_dir=output_dir,
-        physical_column=physical_column,
+        physical_columns=physical_columns,
         formats=formats or ["pdf"],
         include_umap=include_umap,
         random_state=random_state,
         embedding_kind=embedding_kind,
         projection_fit_kind=projection_fit_kind,
-        crack_init_delta_cutoff=crack_init_delta_cutoff,
+        event=event,
         max_trajectory_length=max_trajectory_length,
         descr=descr,
         highlight_trajectory=highlight_trajectory,
     )
 
 
-def main() -> None:
-    args = build_parser().parse_args()
-    result = run_plot_latent_projection(
-        embedding_files=[Path(path) for path in args.embedding_files],
-        output_dir=Path(args.output_dir),
-        physical_column=args.physical_column,
+def run_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    embedding_files = [Path(path).expanduser().resolve() for path in args.embedding_files]
+    return run_plot_latent_projection(
+        embedding_files=embedding_files,
+        output_dir=Path(args.output_dir).expanduser().resolve(),
+        physical_columns=args.physical_columns,
         formats=args.formats,
         include_umap=not args.no_umap,
         random_state=args.random_state,
         embedding_kind=args.embedding_kind,
         projection_fit_kind=args.projection_fit_kind,
-        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
+        event=event_from_args(args, embedding_files=embedding_files, implicit_legacy=True),
         max_trajectory_length=args.max_trajectory_length,
         descr=args.descr,
         highlight_trajectory=args.highlight_trajectory,
     )
+
+
+def main() -> None:
+    result = run_from_args(build_parser().parse_args())
     print("Latent projection plotting complete")
     for key, value in result.items():
         print(f"{key}: {value}")

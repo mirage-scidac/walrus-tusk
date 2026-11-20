@@ -5,10 +5,22 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
+from walrus_tusk.cli.plot_latent_velocity import build_parser as build_velocity_parser
+from walrus_tusk.cli.plot_latent_velocity import run_from_args as run_velocity_from_args
+from walrus_tusk.core.latent_events import EventSpec
 from walrus_tusk.core.latent_probe import probe_latent_decodability
 from walrus_tusk.core import latent_velocity
 from walrus_tusk.core.latent_velocity import plot_latent_velocity
+
+
+CRACK_EVENT = EventSpec(
+    column="delta_d_max",
+    threshold=0.02,
+    label="crack init",
+    slug="crack_init",
+)
 
 
 def _write_probe_embeddings(path: Path) -> None:
@@ -114,14 +126,14 @@ def test_plot_latent_velocity_renders_aligned_collection_for_three_models(
     result = plot_latent_velocity(
         embedding_files=files,
         output_dir=tmp_path / "velocity_plots",
-        align_to_crack_init=True,
-        crack_init_delta_cutoff=0.02,
+        event=CRACK_EVENT,
         window_start=0,
         window_end=2,
     )
 
     assert result["config_ids"] == ["M_d", "M_du", "M_extra"]
-    assert result["align_to_crack_init"] is True
+    assert result["aligned_to_event"] is True
+    assert result["event"]["slug"] == "crack_init"
     output_names = {Path(path).name for path in result["output_paths"]}
     assert output_names == {
         "latent_velocity_since_crack_init.pdf",
@@ -162,7 +174,7 @@ def test_plot_latent_velocity_caps_aligned_series_after_crack_init(
     result = plot_latent_velocity(
         embedding_files=[embeddings],
         output_dir=tmp_path / "velocity_plots",
-        align_to_crack_init=True,
+        event=CRACK_EVENT,
         max_trajectory_length=1,
         window_start=0,
         window_end=1,
@@ -176,3 +188,112 @@ def test_plot_latent_velocity_caps_aligned_series_after_crack_init(
     ]
     assert [item.velocity.shape[0] for item in series] == [2, 2]
     assert spaghetti_calls[0]["use_relative_time"] is True
+
+
+def test_probe_latent_decodability_requires_continuous_target(tmp_path: Path) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_probe_embeddings(embeddings)
+
+    with pytest.raises(ValueError, match="damage_max"):
+        probe_latent_decodability(embedding_files=[embeddings])
+
+
+def test_plot_latent_velocity_without_event_is_unaligned(tmp_path: Path) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_velocity_embeddings(embeddings, config_id="M_d", scale=1.0)
+
+    result = plot_latent_velocity(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "velocity_plots",
+    )
+
+    assert result["aligned_to_event"] is False
+    assert {Path(path).name for path in result["output_paths"]} == {
+        "latent_velocity.pdf",
+        "latent_velocity_spaghetti.pdf",
+    }
+
+
+def test_plot_latent_velocity_cli_deprecated_align_matches_event_spec(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_velocity_embeddings(embeddings, config_id="M_d", scale=1.0)
+
+    with pytest.warns(FutureWarning, match="align-to-crack-init is deprecated"):
+        old = run_velocity_from_args(
+            build_velocity_parser().parse_args(
+                [
+                    str(embeddings),
+                    "--output-dir",
+                    str(tmp_path / "old"),
+                    "--align-to-crack-init",
+                    "--window-start",
+                    "0",
+                    "--window-end",
+                    "2",
+                ]
+            )
+        )
+    new = run_velocity_from_args(
+        build_velocity_parser().parse_args(
+            [
+                str(embeddings),
+                "--output-dir",
+                str(tmp_path / "new"),
+                "--event-spec",
+                str(_write_event_spec(tmp_path / "crack_init.yaml", op=">=")),
+                "--window-start",
+                "0",
+                "--window-end",
+                "2",
+            ]
+        )
+    )
+
+    assert old["event"] == new["event"]
+    assert old["event"]["op"] == ">="
+    assert sorted(Path(path).name for path in old["output_paths"]) == sorted(
+        Path(path).name for path in new["output_paths"]
+    )
+    assert "latent_velocity_since_crack_init.pdf" in {
+        Path(path).name for path in new["output_paths"]
+    }
+
+
+def _write_event_spec(path: Path, **overrides: object) -> Path:
+    spec = {
+        "column": "delta_d_max",
+        "threshold": 0.02,
+        "label": "crack init",
+        "slug": "crack_init",
+        **overrides,
+    }
+    path.write_text(
+        "".join(f"{key}: {value!r}\n" if isinstance(value, str) else f"{key}: {value}\n"
+                for key, value in spec.items()),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_plot_latent_velocity_cli_deprecated_cutoff_without_align_is_ignored(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_velocity_embeddings(embeddings, config_id="M_d", scale=1.0)
+
+    with pytest.warns(FutureWarning, match="no effect"):
+        result = run_velocity_from_args(
+            build_velocity_parser().parse_args(
+                [
+                    str(embeddings),
+                    "--output-dir",
+                    str(tmp_path / "plots"),
+                    "--crack-init-delta-cutoff",
+                    "0.02",
+                ]
+            )
+        )
+
+    assert result["event"] is None

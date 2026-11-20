@@ -9,10 +9,13 @@ import pytest
 from walrus_tusk.cli.plot_latent_projection import build_parser, run_plot_latent_projection
 from walrus_tusk.cli.inspect_latents import inspect_latents
 from walrus_tusk.core import latent_projection
+from walrus_tusk.core.latent_events import (
+    EVENT_STAGE_POST,
+    EVENT_STAGE_PRE,
+    EventSpec,
+    event_stage_labels,
+)
 from walrus_tusk.core.latent_projection import (
-    CRACK_INIT_POST_LABEL,
-    CRACK_INIT_PRE_LABEL,
-    _crack_init_labels,
     _embedding_kind_marker,
     _embedding_kind_label,
     _pca_2d,
@@ -20,6 +23,14 @@ from walrus_tusk.core.latent_projection import (
     _plot_manuscript_embedding_kind_figure,
     load_latent_embedding,
     plot_latent_projection,
+)
+
+
+CRACK_EVENT = EventSpec(
+    column="delta_d_max",
+    threshold=0.02,
+    label="crack init",
+    slug="crack_init",
 )
 
 
@@ -135,6 +146,7 @@ def test_plot_latent_projection_renders_pca_colorings(tmp_path: Path) -> None:
     result = plot_latent_projection(
         embedding_files=[first, second],
         output_dir=tmp_path / "plots",
+        physical_columns=["g_c_mean"],
         include_umap=False,
     )
 
@@ -197,6 +209,7 @@ def test_plot_latent_projection_renders_manuscript_grid(tmp_path: Path) -> None:
         output_dir=tmp_path / "plots",
         include_umap=False,
         descr="demo",
+        event=CRACK_EVENT,
     )
 
     grid = tmp_path / "plots" / "latent_pca_manuscript_grid_demo.pdf"
@@ -220,7 +233,7 @@ def test_plot_latent_projection_can_filter_to_autoregressive_rows(
     result = plot_latent_projection(
         embedding_files=[embeddings],
         output_dir=tmp_path / "plots",
-        physical_column="paired_latent_l2",
+        physical_columns=["paired_latent_l2"],
         include_umap=False,
         embedding_kind="autoregressive",
     )
@@ -239,7 +252,7 @@ def test_plot_latent_projection_can_filter_to_autoregressive_rows(
     }
 
 
-def test_plot_latent_projection_renders_crack_init_coloring(
+def test_plot_latent_projection_renders_event_coloring(
     tmp_path: Path,
 ) -> None:
     embeddings = tmp_path / "crack_init.npz"
@@ -249,35 +262,78 @@ def test_plot_latent_projection_renders_crack_init_coloring(
         embedding_files=[embeddings],
         output_dir=tmp_path / "plots",
         include_umap=False,
-        crack_init_delta_cutoff=0.02,
+        event=CRACK_EVENT,
     )
 
     output_names = {Path(path).name for path in result["output_paths"]}
-    assert result["crack_init_status"] == "rendered"
-    assert result["crack_init_delta_cutoff"] == 0.02
+    assert result["event_status"] == "rendered"
+    assert result["event"]["threshold"] == 0.02
+    assert result["physical_columns"] == []
     assert output_names == {
         "latent_pca_trajectory.pdf",
         "latent_pca_timestep.pdf",
-        "latent_pca_delta_d_max.pdf",
         "latent_pca_crack_init.pdf",
         "latent_pca_manuscript_autoregressive_crack_demo.pdf",
     }
 
 
-def test_crack_init_labels_split_each_trajectory(tmp_path: Path) -> None:
+def test_plot_latent_projection_without_event_skips_event_plot(tmp_path: Path) -> None:
+    embeddings = tmp_path / "crack_init.npz"
+    _write_crack_init_embeddings(embeddings)
+
+    result = plot_latent_projection(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+    )
+
+    assert result["event"] is None
+    assert result["event_status"] == "not_requested"
+    output_names = {Path(path).name for path in result["output_paths"]}
+    assert "latent_pca_crack_init.pdf" not in output_names
+
+
+def test_plot_latent_projection_reports_missing_event_column(tmp_path: Path) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_embeddings(embeddings, config_id="demo")
+
+    result = plot_latent_projection(
+        embedding_files=[embeddings],
+        output_dir=tmp_path / "plots",
+        include_umap=False,
+        event=CRACK_EVENT,
+    )
+
+    assert result["event_status"] == "skipped_missing_event_column"
+
+
+def test_plot_latent_projection_rejects_unknown_physical_column(tmp_path: Path) -> None:
+    embeddings = tmp_path / "embeddings.npz"
+    _write_embeddings(embeddings, config_id="demo")
+
+    with pytest.raises(KeyError, match="not_a_column"):
+        plot_latent_projection(
+            embedding_files=[embeddings],
+            output_dir=tmp_path / "plots",
+            physical_columns=["g_c_mean", "not_a_column"],
+            include_umap=False,
+        )
+
+
+def test_event_stage_labels_split_each_trajectory(tmp_path: Path) -> None:
     embeddings = tmp_path / "crack_init.npz"
     _write_crack_init_embeddings(embeddings)
     table = latent_projection.load_latent_embedding(embeddings)
 
-    labels = _crack_init_labels(table, delta_cutoff=0.02)
+    labels = event_stage_labels(table, CRACK_EVENT)
 
     assert labels.tolist() == [
-        CRACK_INIT_PRE_LABEL,
-        CRACK_INIT_POST_LABEL,
-        CRACK_INIT_POST_LABEL,
-        CRACK_INIT_PRE_LABEL,
-        CRACK_INIT_PRE_LABEL,
-        CRACK_INIT_PRE_LABEL,
+        EVENT_STAGE_PRE,
+        EVENT_STAGE_POST,
+        EVENT_STAGE_POST,
+        EVENT_STAGE_PRE,
+        EVENT_STAGE_PRE,
+        EVENT_STAGE_PRE,
     ]
 
 
@@ -411,12 +467,12 @@ def test_plot_latent_projection_cli_runner_accepts_physical_column(
         ]
     )
 
-    assert args.physical_column == "g_c_mean"
+    assert args.physical_columns == ["g_c_mean"]
     assert args.max_trajectory_length == 100
     result = run_plot_latent_projection(
         embedding_files=[Path(path) for path in args.embedding_files],
         output_dir=Path(args.output_dir),
-        physical_column=args.physical_column,
+        physical_columns=args.physical_columns,
         include_umap=not args.no_umap,
         embedding_kind="all",
         projection_fit_kind="auto",
@@ -462,7 +518,7 @@ def test_plot_manuscript_figure_colors_by_time_and_marks_crack_init_stage(
         projection=projection,
         embedding_kind="autoregressive",
         projection_name="pca",
-        crack_init_delta_cutoff=0.02,
+        event=CRACK_EVENT,
         output_path=output_path,
     )
 
@@ -484,7 +540,7 @@ def test_plot_manuscript_figure_returns_none_for_absent_embedding_kind(
         projection=projection,
         embedding_kind="teacher_forced",
         projection_name="pca",
-        crack_init_delta_cutoff=0.02,
+        event=CRACK_EVENT,
         output_path=tmp_path / "manuscript.png",
     )
 
@@ -504,7 +560,7 @@ def test_plot_manuscript_embedding_kind_figure_colors_by_kind_marks_crack_stage(
         table=table,
         projection=projection,
         projection_name="pca",
-        crack_init_delta_cutoff=0.02,
+        event=CRACK_EVENT,
         output_path=output_path,
     )
 
@@ -525,7 +581,7 @@ def test_plot_manuscript_embedding_kind_figure_returns_none_for_single_kind(
         table=table,
         projection=projection,
         projection_name="pca",
-        crack_init_delta_cutoff=0.02,
+        event=CRACK_EVENT,
         output_path=tmp_path / "manuscript_embedding_kind.png",
     )
 
@@ -610,7 +666,7 @@ def test_draw_highlight_curve_marks_crack_init(
     path = tmp_path / "M_d.npz"
     _write_highlight_embeddings(path, config_id="M_d")
     table = load_latent_embedding(path)
-    labels = _crack_init_labels(table, delta_cutoff=0.02)
+    labels = event_stage_labels(table, CRACK_EVENT)
     projection = table.embedding[:, :2]
 
     fig, axis = plt.subplots()
@@ -618,7 +674,7 @@ def test_draw_highlight_curve_marks_crack_init(
         axis,
         table=table,
         projection=projection,
-        crack_labels=labels,
+        stage_labels=labels,
         trajectory_id="traj_001",
         embedding_kind="autoregressive",
         color="black",
@@ -647,6 +703,7 @@ def test_plot_latent_projection_highlight_trajectory_outputs(tmp_path: Path) -> 
         include_umap=False,
         descr="demo",
         highlight_trajectory="001",
+        event=CRACK_EVENT,
     )
 
     assert result["highlight_trajectory_ids"] == ["traj_001", "traj_001"]

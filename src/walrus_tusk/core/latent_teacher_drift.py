@@ -7,8 +7,8 @@ from typing import Any, Iterable
 
 import numpy as np
 
+from walrus_tusk.core.latent_events import EventSpec, event_timestep
 from walrus_tusk.core.latent_projection import (
-    CRACK_INIT_DELTA_COLUMN,
     PAIRED_LATENT_DISTANCE_COLUMN,
     LatentEmbeddingTable,
     load_latent_embedding,
@@ -33,8 +33,9 @@ LEGEND_FONTSIZE = 14
 class _TrajectoryDrift:
     config_id: str
     trajectory_id: str
-    # Timesteps since crack init, or the fraction of crack init -> failure
-    # (final timestep) when time_axis="fraction".
+    # Timesteps since the event (or raw timesteps without an event), or the
+    # fraction of event (or first timestep) -> final timestep when
+    # time_axis="fraction".
     relative_time: np.ndarray
     drift: np.ndarray
 
@@ -53,32 +54,6 @@ def _available_drift_column(table: LatentEmbeddingTable) -> str:
 
 def _key(trajectory_id: object, timestep: object) -> tuple[str, float]:
     return str(trajectory_id), float(timestep)
-
-
-def _crack_init_timestep(
-    table: LatentEmbeddingTable,
-    *,
-    trajectory_id: str,
-    delta_cutoff: float,
-) -> float | None:
-    if CRACK_INIT_DELTA_COLUMN not in table.columns:
-        raise KeyError(
-            f"{table.path} is missing {CRACK_INIT_DELTA_COLUMN!r}. Re-run "
-            "extract-latents with damage references available."
-        )
-    trajectory_mask = table.trajectory_id == trajectory_id
-    autoregressive_mask = table.embedding_kind == AUTOREGRESSIVE_KIND
-    mask = trajectory_mask & autoregressive_mask
-    if not np.any(mask):
-        mask = trajectory_mask
-    indices = np.flatnonzero(mask)
-    order = np.argsort(table.timestep[indices])
-    ordered = indices[order]
-    delta = np.asarray(table.columns[CRACK_INIT_DELTA_COLUMN], dtype=np.float32)
-    crossing = ordered[np.isfinite(delta[ordered]) & (delta[ordered] > delta_cutoff)]
-    if not crossing.size:
-        return None
-    return float(table.timestep[crossing[0]])
 
 
 def _teacher_indices_by_key(table: LatentEmbeddingTable) -> dict[tuple[str, float], int]:
@@ -150,7 +125,7 @@ def _normalization_denominators(
 def _trajectory_series(
     table: LatentEmbeddingTable,
     *,
-    delta_cutoff: float,
+    event: EventSpec | None,
     normalization: str,
     time_axis: str = "fraction",
     max_trajectory_length: int | None = None,
@@ -162,14 +137,6 @@ def _trajectory_series(
     series: list[_TrajectoryDrift] = []
     skipped: list[str] = []
     for trajectory_id in sorted(set(str(value) for value in table.trajectory_id)):
-        crack_timestep = _crack_init_timestep(
-            table,
-            trajectory_id=trajectory_id,
-            delta_cutoff=delta_cutoff,
-        )
-        if crack_timestep is None:
-            skipped.append(trajectory_id)
-            continue
         mask = (
             (table.trajectory_id == trajectory_id)
             & (table.embedding_kind == AUTOREGRESSIVE_KIND)
@@ -180,15 +147,24 @@ def _trajectory_series(
             continue
         order = np.argsort(table.timestep[indices])
         ordered = indices[order]
+        if event is not None:
+            origin = event_timestep(table, trajectory_id, event)
+            if origin is None:
+                skipped.append(trajectory_id)
+                continue
+        elif time_axis == "fraction":
+            origin = float(table.timestep[ordered[0]])
+        else:
+            origin = 0.0
         denominators = _normalization_denominators(
             table,
             ordered,
             normalization=normalization,
         )
         drift = drift_values[ordered] / denominators
-        relative_time = table.timestep[ordered].astype(np.float32) - crack_timestep
+        relative_time = table.timestep[ordered].astype(np.float32) - origin
         if time_axis == "fraction":
-            # The final timestep of each trajectory is the failure point.
+            # 0 is the event (or first timestep) and 1 is the final timestep.
             propagation_steps = float(relative_time[-1])
             if propagation_steps <= 0.0:
                 skipped.append(trajectory_id)
@@ -281,6 +257,7 @@ def _plot_aggregate(
     spread: str,
     time_axis: str = "timesteps",
     labels: dict[str, str] | None = None,
+    event_label: str | None = None,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -301,7 +278,7 @@ def _plot_aggregate(
         else:
             raise ValueError("spread must be one of: std, minmax")
         axis.fill_between(time, lower, upper, color=color, alpha=0.18, linewidth=0.0)
-    _format_time_axis(axis, time_axis)
+    _format_time_axis(axis, time_axis, event_label)
     axis.set_ylabel(_ylabel(normalization), fontsize=AXIS_LABEL_FONTSIZE)
     axis.tick_params(axis="both", labelsize=TICK_LABEL_FONTSIZE)
     axis.set_title("Autoregressive latent drift from teacher-forced state")
@@ -320,6 +297,7 @@ def _plot_spaghetti(
     normalization: str,
     time_axis: str = "timesteps",
     labels: dict[str, str] | None = None,
+    event_label: str | None = None,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -343,7 +321,7 @@ def _plot_spaghetti(
             linewidth=1.0,
             label=label,
         )
-    _format_time_axis(axis, time_axis)
+    _format_time_axis(axis, time_axis, event_label)
     axis.set_ylabel(_ylabel(normalization), fontsize=AXIS_LABEL_FONTSIZE)
     axis.tick_params(axis="both", labelsize=TICK_LABEL_FONTSIZE)
     axis.set_title("Per-trajectory latent drift from teacher-forced state")
@@ -363,6 +341,7 @@ def _plot_window_summary(
     window_start: float,
     window_end: float,
     labels: dict[str, str] | None = None,
+    event_label: str | None = None,
 ) -> Path | None:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -399,7 +378,8 @@ def _plot_window_summary(
     axis.boxplot(values_by_config, **boxplot_kwargs)
     axis.set_ylabel(_ylabel(normalization), fontsize=AXIS_LABEL_FONTSIZE)
     axis.tick_params(axis="both", labelsize=TICK_LABEL_FONTSIZE)
-    axis.set_title(f"Mean drift over post-init window [{window_start:g}, {window_end:g}]")
+    window_name = "post-init window" if event_label is not None else "window"
+    axis.set_title(f"Mean drift over {window_name} [{window_start:g}, {window_end:g}]")
     axis.grid(axis="y", alpha=0.25, linewidth=0.6)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight")
@@ -413,13 +393,16 @@ def _legend_label(config_id: str, labels: dict[str, str] | None) -> str:
     return labels.get(config_id, config_id)
 
 
-def _format_time_axis(axis: Any, time_axis: str) -> None:
+def _format_time_axis(axis: Any, time_axis: str, event_label: str | None) -> None:
     if time_axis == "fraction":
         axis.set_xlabel("Normalized trajectory time", fontsize=AXIS_LABEL_FONTSIZE)
         axis.set_xlim(0.0, 1.0)
         return
+    if event_label is None:
+        axis.set_xlabel("timestep", fontsize=AXIS_LABEL_FONTSIZE)
+        return
     axis.axvline(0.0, color="0.2", linestyle="--", linewidth=1.0, alpha=0.5)
-    axis.set_xlabel("timesteps since crack init", fontsize=AXIS_LABEL_FONTSIZE)
+    axis.set_xlabel(f"timesteps since {event_label}", fontsize=AXIS_LABEL_FONTSIZE)
 
 
 def _ylabel(normalization: str) -> str:
@@ -433,7 +416,7 @@ def _ylabel(normalization: str) -> str:
 def _collect_series(
     tables: list[LatentEmbeddingTable],
     *,
-    crack_init_delta_cutoff: float,
+    event: EventSpec | None,
     normalization: str,
     time_axis: str = "fraction",
     max_trajectory_length: int | None = None,
@@ -444,7 +427,7 @@ def _collect_series(
     for table in tables:
         series, skipped_for_table, drift_column = _trajectory_series(
             table,
-            delta_cutoff=crack_init_delta_cutoff,
+            event=event,
             normalization=normalization,
             time_axis=time_axis,
             max_trajectory_length=max_trajectory_length,
@@ -453,9 +436,11 @@ def _collect_series(
         skipped[table.config_id] = skipped_for_table
         drift_columns.append(drift_column)
     if not all_series:
+        if event is None:
+            raise ValueError("No autoregressive trajectories with drift values were found.")
         raise ValueError(
-            "No trajectories could be aligned to crack initiation. Check "
-            "delta_d_max values and --crack-init-delta-cutoff."
+            f"No trajectories could be aligned to event {event.label!r} "
+            f"({event.describe()}). Check the event column values and threshold."
         )
     return all_series, skipped, drift_columns
 
@@ -464,7 +449,7 @@ def plot_latent_teacher_drift(
     *,
     embedding_files: Iterable[str | Path],
     output_dir: str | Path,
-    crack_init_delta_cutoff: float = 0.02,
+    event: EventSpec | None = None,
     normalization: str = "teacher-step",
     spread: str = "std",
     window_start: float | None = None,
@@ -480,7 +465,7 @@ def plot_latent_teacher_drift(
     if time_axis == "fraction" and max_trajectory_length is not None:
         raise ValueError(
             "max_trajectory_length cannot be combined with time_axis='fraction'; "
-            "fraction mode needs each trajectory through its final (failure) timestep."
+            "fraction mode needs each trajectory through its final timestep."
         )
     default_window_start, default_window_end = DEFAULT_WINDOWS[time_axis]
     window_start = default_window_start if window_start is None else window_start
@@ -506,21 +491,24 @@ def plot_latent_teacher_drift(
 
     series, skipped, drift_columns = _collect_series(
         tables,
-        crack_init_delta_cutoff=crack_init_delta_cutoff,
+        event=event,
         normalization=normalization,
         time_axis=time_axis,
         max_trajectory_length=max_trajectory_length,
     )
     suffix = "_fraction" if time_axis == "fraction" else ""
+    event_part = f"_since_{event.slug}" if event is not None else ""
+    event_label = event.label if event is not None else None
     outputs: list[str] = []
     for fmt in normalized_formats:
         rendered = _plot_aggregate(
             series=series,
-            output_path=output_root / f"latent_teacher_drift_since_crack_init{suffix}.{fmt}",
+            output_path=output_root / f"latent_teacher_drift{event_part}{suffix}.{fmt}",
             normalization=normalization,
             spread=spread,
             time_axis=time_axis,
             labels=labels,
+            event_label=event_label,
         )
         outputs.append(str(rendered))
         rendered = _plot_spaghetti(
@@ -529,6 +517,7 @@ def plot_latent_teacher_drift(
             normalization=normalization,
             time_axis=time_axis,
             labels=labels,
+            event_label=event_label,
         )
         outputs.append(str(rendered))
         rendered_window = _plot_window_summary(
@@ -538,6 +527,7 @@ def plot_latent_teacher_drift(
             window_start=window_start,
             window_end=window_end,
             labels=labels,
+            event_label=event_label,
         )
         if rendered_window is not None:
             outputs.append(str(rendered_window))
@@ -546,7 +536,7 @@ def plot_latent_teacher_drift(
     if include_raw_diagnostic and normalization != "raw":
         raw_series, _raw_skipped, _raw_drift_columns = _collect_series(
             tables,
-            crack_init_delta_cutoff=crack_init_delta_cutoff,
+            event=event,
             normalization="raw",
             time_axis=time_axis,
             max_trajectory_length=max_trajectory_length,
@@ -556,12 +546,13 @@ def plot_latent_teacher_drift(
                 series=raw_series,
                 output_path=(
                     output_root
-                    / f"latent_teacher_drift_since_crack_init{suffix}_raw.{fmt}"
+                    / f"latent_teacher_drift{event_part}{suffix}_raw.{fmt}"
                 ),
                 normalization="raw",
                 spread=spread,
                 time_axis=time_axis,
                 labels=labels,
+                event_label=event_label,
             )
             outputs.append(str(rendered))
             raw_outputs.append(str(rendered))
@@ -575,7 +566,7 @@ def plot_latent_teacher_drift(
         "normalization": normalization,
         "spread": spread,
         "time_axis": time_axis,
-        "crack_init_delta_cutoff": crack_init_delta_cutoff,
+        "event": event.to_dict() if event is not None else None,
         "window_start": window_start,
         "window_end": window_end,
         "max_trajectory_length": max_trajectory_length,

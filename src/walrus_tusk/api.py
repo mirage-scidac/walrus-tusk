@@ -7,6 +7,7 @@ from typing import Any, Iterable
 from walrus_tusk.core.dump_discovery import _latest_walrus_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.rollout_visualization import (
     render_video as _render_video,
+    resolve_visualization_field,
     visualization_channel_index,
 )
 
@@ -71,7 +72,7 @@ def render_rollout_visuals(
     output_dir: str | Path,
     manifest: dict[str, Any] | None = None,
     visualization_formats: Iterable[str] = ("mp4",),
-    visualization_field: str = "damage",
+    visualization_field: str | None = None,
     default_channel_on_missing_fields: bool = False,
     log: Any | None = None,
 ) -> list[Path]:
@@ -91,6 +92,10 @@ def render_rollout_visuals(
         return []
 
     yref_path = _matching_reference_dump(ypred_path)
+    visualization_field = resolve_visualization_field(
+        manifest=manifest,
+        visualization_field=visualization_field,
+    )
     channel_index = visualization_channel_index(
         manifest=manifest,
         visualization_field=visualization_field,

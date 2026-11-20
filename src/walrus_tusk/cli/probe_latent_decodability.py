@@ -2,21 +2,21 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from walrus_tusk.core.latent_probe import probe_latent_decodability
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser("Probe linear decodability of latent embeddings")
+def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("embedding_files", nargs="+")
     parser.add_argument("--output-csv", default=None, help="Optional CSV path for probe results")
     parser.add_argument(
         "--continuous-target",
         default=None,
         help=(
-            "Numeric target column for linear regression, e.g. damage_mae, "
-            "damage_max, g_c_mean. Use `walrus-tusk inspect-latents <file.npz>` "
-            "to list columns. If omitted, a default available physical column is selected."
+            "Required numeric target column for linear regression, e.g. "
+            "<field>_mean or <field>_mae. Use `walrus-tusk inspect-latents "
+            "<file.npz>` to list columns."
         ),
     )
     parser.add_argument(
@@ -24,14 +24,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Numeric column used with --initiation-threshold to create a binary "
-            "pre/post label, e.g. damage_max or damage_mae."
+            "pre/post label, e.g. <field>_max."
         ),
     )
     parser.add_argument(
         "--initiation-threshold",
         type=float,
         default=None,
-        help="Threshold for --initiation-column. Both flags are required for binary metrics.",
+        help="Threshold for --initiation-column (>=). Both flags are required for binary metrics.",
     )
     parser.add_argument(
         "--test-fraction",
@@ -40,6 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fraction of trajectories held out for testing.",
     )
     parser.add_argument("--random-state", type=int, default=0, help="Random seed for trajectory split")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser("Probe linear decodability of latent embeddings")
+    add_arguments(parser)
     return parser
 
 
@@ -52,7 +57,7 @@ def run_probe_latent_decodability(
     initiation_threshold: float | None = None,
     test_fraction: float = 0.25,
     random_state: int = 0,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     return probe_latent_decodability(
         embedding_files=embedding_files,
         output_csv=output_csv,
@@ -64,17 +69,24 @@ def run_probe_latent_decodability(
     )
 
 
-def main() -> None:
-    args = build_parser().parse_args()
-    result = run_probe_latent_decodability(
-        embedding_files=[Path(path) for path in args.embedding_files],
-        output_csv=Path(args.output_csv) if args.output_csv is not None else None,
+def run_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    return run_probe_latent_decodability(
+        embedding_files=[Path(path).expanduser().resolve() for path in args.embedding_files],
+        output_csv=(
+            Path(args.output_csv).expanduser().resolve()
+            if args.output_csv is not None
+            else None
+        ),
         continuous_target=args.continuous_target,
         initiation_column=args.initiation_column,
         initiation_threshold=args.initiation_threshold,
         test_fraction=args.test_fraction,
         random_state=args.random_state,
     )
+
+
+def main() -> None:
+    result = run_from_args(build_parser().parse_args())
     print("Latent decodability probe complete")
     for key, value in result.items():
         print(f"{key}: {value}")

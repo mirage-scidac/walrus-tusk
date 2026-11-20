@@ -99,7 +99,7 @@ def _clip_sample(sample: PredictionSample, n_steps: int) -> PredictionSample:
     return replace(sample, n_steps=n_steps, reference_fields=references)
 
 
-def _uses_grouped_pff_layout(path: Path) -> bool:
+def _uses_grouped_well_layout(path: Path) -> bool:
     try:
         import h5py  # type: ignore
     except ModuleNotFoundError as exc:
@@ -121,7 +121,19 @@ def _configured_field_names(
     return tuple(str(name) for name in names)
 
 
-def _select_grouped_pff_sample(
+_VECTOR_COMPONENT_INDEX = {"x": 0, "y": 1, "z": 2}
+
+
+def _vector_component(name: str) -> tuple[str, int] | None:
+    """Split a ``<base>_<x|y|z>`` field name into (base, component index)."""
+
+    base, sep, axis = name.rpartition("_")
+    if not sep or not base or axis not in _VECTOR_COMPONENT_INDEX:
+        return None
+    return base, _VECTOR_COMPONENT_INDEX[axis]
+
+
+def _select_grouped_well_sample(
     path: Path,
     *,
     input_steps: int,
@@ -149,15 +161,17 @@ def _select_grouped_pff_sample(
                     dtype=np.float32,
                 )
                 continue
-            if name in {"u_x", "u_y"} and "t1_fields/u" in handle:
-                displacement = np.asarray(handle["t1_fields/u"], dtype=np.float32)
-                if displacement.ndim != 5 or displacement.shape[-1] != 2:
+            split = _vector_component(name)
+            if split is not None and f"t1_fields/{split[0]}" in handle:
+                base, component = split
+                vector = np.asarray(handle[f"t1_fields/{base}"], dtype=np.float32)
+                if vector.ndim != 5 or vector.shape[-1] <= component:
                     raise ValueError(
-                        f"Expected /t1_fields/u shape (1, time, x, y, 2), got "
-                        f"{displacement.shape} in {path}"
+                        f"Expected /t1_fields/{base} shape (1, time, x, y, components) "
+                        f"with at least {component + 1} components for {name!r}, got "
+                        f"{vector.shape} in {path}"
                     )
-                component = 0 if name == "u_x" else 1
-                variable_arrays[name] = displacement[..., component]
+                variable_arrays[name] = vector[..., component]
                 continue
             missing_variables.append(name)
 
@@ -295,10 +309,13 @@ def clean_rollout(
     output_path: str | Path | None = None,
     device: str = "auto",
     layout_path: str | Path | None = None,
-    visualization_field: str = "damage",
+    visualization_field: str | None = None,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Run direct checkpoint inference without entering the Walrus train loop."""
+    """Run direct checkpoint inference without entering the Walrus train loop.
+
+    visualization_field defaults to the first predicted (variable) field.
+    """
     run_started_at = perf_counter()
     log_fn = log or _default_log
     print("Starting Rollout")
@@ -378,8 +395,8 @@ def clean_rollout(
             run_started_at=run_started_at,
         )
         data_loading_started_at = perf_counter()
-        if resolved_layout_path is None and _uses_grouped_pff_layout(trajectory_path):
-            sample = _select_grouped_pff_sample(
+        if resolved_layout_path is None and _uses_grouped_well_layout(trajectory_path):
+            sample = _select_grouped_well_sample(
                 trajectory_path,
                 input_steps=resolved_input_steps,
                 variable_field_names=variable_field_names,
@@ -450,13 +467,14 @@ def clean_rollout(
             phase_started_at=dump_saving_started_at,
             frames=actual_steps,
         )
-        if not result.fields or visualization_field not in result.fields:
-            available = list(result.fields or {})
+        available = list(result.fields or {})
+        field_to_render = visualization_field or (available[0] if available else None)
+        if field_to_render is None or field_to_render not in available:
             raise ValueError(
-                f"Visualization field {visualization_field!r} is not predicted; "
+                f"Visualization field {field_to_render!r} is not predicted; "
                 f"available fields: {available}"
             )
-        video_path = resolved_output_path / f"{prefix}_{visualization_field}_comparison.mp4"
+        video_path = resolved_output_path / f"{prefix}_{field_to_render}_comparison.mp4"
         visualization_started_at = perf_counter()
         _log_timing(
             log_fn,
@@ -468,7 +486,7 @@ def clean_rollout(
             ypred_path=dump_paths["ypred"],
             yref_path=dump_paths.get("yref"),
             output_path=video_path,
-            channel_index=list(result.fields).index(visualization_field),
+            channel_index=available.index(field_to_render),
         )
         _log_timing(
             log_fn,

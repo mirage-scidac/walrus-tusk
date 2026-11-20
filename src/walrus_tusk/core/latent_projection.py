@@ -8,22 +8,16 @@ from typing import Any, Iterable
 
 import numpy as np
 
-
-DEFAULT_PHYSICAL_COLUMNS = (
-    "H_mean",
-    "H_max",
-    "psi_plus_mean",
-    "psi_plus_max",
-    "g_c_mean",
-    "gc_mean",
-    "damage_max",
-    "damage_mean",
-    "delta_d_max",
+from walrus_tusk.core.latent_events import (
+    EVENT_STAGE_POST,
+    EVENT_STAGE_PRE,
+    EventSpec,
+    event_stage_labels,
+    tables_have_event_column,
 )
+
+
 PAIRED_LATENT_DISTANCE_COLUMN = "paired_latent_l2"
-CRACK_INIT_DELTA_COLUMN = "delta_d_max"
-CRACK_INIT_PRE_LABEL = "pre-crack-init"
-CRACK_INIT_POST_LABEL = "post-crack-init"
 EMBEDDING_KIND_MARKERS = {
     "autoregressive": "o",
     "teacher_forced": "^",
@@ -32,12 +26,11 @@ EMBEDDING_KIND_COLORS = {
     "autoregressive": "tab:blue",
     "teacher_forced": "tab:orange",
 }
-CRACK_INIT_MARKERS = {
-    CRACK_INIT_PRE_LABEL: "o",
-    CRACK_INIT_POST_LABEL: "^",
+EVENT_STAGE_MARKERS = {
+    EVENT_STAGE_PRE: "o",
+    EVENT_STAGE_POST: "^",
 }
-HIGHLIGHT_CRACK_INIT_MARKER = "*"
-HIGHLIGHT_CRACK_INIT_LABEL = "crack init"
+HIGHLIGHT_EVENT_MARKER = "*"
 HIGHLIGHT_TIMESTEP_COLOR = "black"
 HIGHLIGHT_KIND_COLORS = {
     "autoregressive": "#08306b",
@@ -291,48 +284,35 @@ def _umap_2d(
     return projected
 
 
-def _choose_physical_column(
-    tables: Iterable[LatentEmbeddingTable],
-    requested: str | None,
-) -> str | None:
-    available = set.intersection(
-        *(set(table.columns) for table in tables),
-    )
-    if requested is not None:
-        if requested not in available:
-            raise KeyError(
-                f"Physical column {requested!r} is not present in every embedding file. "
-                f"Common columns: {sorted(available)}"
-            )
-        return requested
-    for candidate in DEFAULT_PHYSICAL_COLUMNS:
-        if candidate in available:
-            return candidate
-    return None
-
-
 def _physical_columns_to_plot(
     tables: Iterable[LatentEmbeddingTable],
-    requested: str | None,
+    requested: Iterable[str] | str | None,
 ) -> list[str]:
+    """Columns for physical-color plots.
+
+    An explicit request is used as given (order kept, duplicates dropped). With no
+    request, only the domain-agnostic paired_latent_l2 column is plotted when present.
+    """
+
     tables_list = list(tables)
     available = set.intersection(
         *(set(table.columns) for table in tables_list),
     )
-    if requested is not None:
-        if requested not in available:
+    if isinstance(requested, str):
+        requested = [requested]
+    requested_list = list(dict.fromkeys(requested or []))
+    if requested_list:
+        missing = [name for name in requested_list if name not in available]
+        if missing:
             raise KeyError(
-                f"Physical column {requested!r} is not present in every embedding file. "
+                f"Physical columns {missing} are not present in every embedding file. "
                 f"Common columns: {sorted(available)}"
             )
-        return [requested]
+        return requested_list
 
     columns: list[str] = []
     if PAIRED_LATENT_DISTANCE_COLUMN in available:
         columns.append(PAIRED_LATENT_DISTANCE_COLUMN)
-    default_column = _choose_physical_column(tables_list, None)
-    if default_column is not None and default_column not in columns:
-        columns.append(default_column)
     return columns
 
 
@@ -377,33 +357,6 @@ def _embedding_kinds_present(tables: list[LatentEmbeddingTable]) -> list[str]:
     return ordered
 
 
-def _crack_init_labels(
-    table: LatentEmbeddingTable,
-    *,
-    delta_cutoff: float,
-) -> np.ndarray:
-    if CRACK_INIT_DELTA_COLUMN not in table.columns:
-        raise KeyError(
-            f"Column {CRACK_INIT_DELTA_COLUMN!r} is required for crack-init labels."
-        )
-    delta = np.asarray(table.columns[CRACK_INIT_DELTA_COLUMN], dtype=np.float32)
-    labels = np.full(table.embedding.shape[0], CRACK_INIT_PRE_LABEL, dtype="<U16")
-    for trajectory in sorted(set(table.trajectory_id.tolist())):
-        trajectory_mask = table.trajectory_id == trajectory
-        crossing_mask = trajectory_mask & np.isfinite(delta) & (delta > delta_cutoff)
-        if not np.any(crossing_mask):
-            continue
-        crossing_timestep = np.min(table.timestep[crossing_mask])
-        labels[trajectory_mask & (table.timestep >= crossing_timestep)] = (
-            CRACK_INIT_POST_LABEL
-        )
-    return labels
-
-
-def _has_crack_init_column(tables: list[LatentEmbeddingTable]) -> bool:
-    return all(CRACK_INIT_DELTA_COLUMN in table.columns for table in tables)
-
-
 def _plot_projection_grid(
     *,
     tables: list[LatentEmbeddingTable],
@@ -412,7 +365,7 @@ def _plot_projection_grid(
     output_path: Path,
     projection_name: str,
     physical_column: str | None,
-    crack_init_delta_cutoff: float = 0.02,
+    event: EventSpec | None = None,
 ) -> Path:
     try:
         import matplotlib.pyplot as plt  # type: ignore
@@ -423,6 +376,8 @@ def _plot_projection_grid(
 
     if color_mode == "physical" and physical_column is None:
         raise ValueError("physical_column is required for physical color mode.")
+    if color_mode == "event" and event is None:
+        raise ValueError("An EventSpec is required for event color mode.")
     show_kind_legend = _has_mixed_embedding_kinds(tables) or color_mode == "embedding_kind"
     kind_legend_values = _embedding_kinds_present(tables)
 
@@ -452,23 +407,25 @@ def _plot_projection_grid(
 
     for axis, table, projection_index in zip(axes_row, tables, range(len(tables))):
         projection = projections[projection_index]
-        if color_mode in {"trajectory", "embedding_kind", "crack_init"}:
+        if color_mode in {"trajectory", "embedding_kind", "event"}:
             if color_mode == "trajectory":
                 labels_source = table.trajectory_id
             elif color_mode == "embedding_kind":
                 labels_source = table.embedding_kind
             else:
-                labels_source = _crack_init_labels(
-                    table,
-                    delta_cutoff=crack_init_delta_cutoff,
+                assert event is not None
+                stages = event_stage_labels(table, event)
+                labels_source = np.asarray(
+                    [event.stage_label(stage) for stage in stages], dtype=str
                 )
             if color_mode == "embedding_kind":
                 unique_values = kind_legend_values
-            elif color_mode == "crack_init":
+            elif color_mode == "event":
+                assert event is not None
                 present_labels = set(labels_source)
                 unique_values = [
                     value
-                    for value in (CRACK_INIT_PRE_LABEL, CRACK_INIT_POST_LABEL)
+                    for value in (event.resolved_pre_label, event.resolved_post_label)
                     if value in present_labels
                 ]
             else:
@@ -589,83 +546,84 @@ def _plot_projection_grid(
             ncol=max(1, len(kind_handles)),
             frameon=False,
         )
-    fig.suptitle(f"{projection_name.upper()} latent projection colored by {color_mode}")
+    color_title = event.slug if color_mode == "event" and event is not None else color_mode
+    fig.suptitle(f"{projection_name.upper()} latent projection colored by {color_title}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight")
     plt.close(fig)
     return output_path
 
 
-def _crack_init_stage_labels(
+def _event_stage_labels(
     table: LatentEmbeddingTable,
     *,
-    crack_init_delta_cutoff: float,
+    event: EventSpec | None,
 ) -> tuple[np.ndarray, bool]:
-    has_crack_init = CRACK_INIT_DELTA_COLUMN in table.columns
-    if has_crack_init:
-        labels = _crack_init_labels(table, delta_cutoff=crack_init_delta_cutoff)
-    else:
-        labels = np.full(table.embedding.shape[0], CRACK_INIT_PRE_LABEL, dtype="<U16")
-    return labels, has_crack_init
+    """Per-row pre/post stage labels, and whether the event column was present."""
+
+    has_event = event is not None and event.column in table.columns
+    return event_stage_labels(table, event if has_event else None), has_event
 
 
-def _present_crack_init_labels(labels: np.ndarray) -> list[str]:
+def _present_event_stages(labels: np.ndarray) -> list[str]:
     return [
-        label for label in (CRACK_INIT_PRE_LABEL, CRACK_INIT_POST_LABEL)
-        if np.any(labels == label)
+        stage for stage in (EVENT_STAGE_PRE, EVENT_STAGE_POST)
+        if np.any(labels == stage)
     ]
 
 
-def _crack_init_legend_handles(plt_module: Any, present_labels: list[str]) -> list[Any]:
+def _event_legend_handles(plt_module: Any, present_stages: list[str]) -> list[Any]:
     return [
         plt_module.Line2D(
             [0],
             [0],
-            marker=CRACK_INIT_MARKERS[label],
+            marker=EVENT_STAGE_MARKERS[stage],
             linestyle="None",
             markerfacecolor="0.35",
             markeredgecolor="0.35",
             markersize=10,
         )
-        for label in present_labels
+        for stage in present_stages
     ]
 
 
-def _crack_init_legend_entries(
+def _event_legend_entries(
     plt_module: Any,
-    present_labels: list[str],
+    present_stages: list[str],
     *,
+    event: EventSpec,
     highlight: bool = False,
 ) -> tuple[list[Any], list[str]]:
-    handles = _crack_init_legend_handles(plt_module, present_labels)
-    labels = list(present_labels)
+    handles = _event_legend_handles(plt_module, present_stages)
+    labels = [event.stage_label(stage) for stage in present_stages]
     if highlight:
         handles.append(
             plt_module.Line2D(
                 [0],
                 [0],
-                marker=HIGHLIGHT_CRACK_INIT_MARKER,
+                marker=HIGHLIGHT_EVENT_MARKER,
                 linestyle="None",
                 markerfacecolor=HIGHLIGHT_TIMESTEP_COLOR,
                 markeredgecolor="white",
                 markersize=14,
             )
         )
-        labels.append(HIGHLIGHT_CRACK_INIT_LABEL)
+        labels.append(event.label)
     return handles, labels
 
 
-def _add_crack_init_legend(
+def _add_event_legend(
     fig: Any,
     plt_module: Any,
-    present_labels: list[str],
+    present_stages: list[str],
     *,
+    event: EventSpec,
     highlight: bool = False,
 ) -> None:
-    if not present_labels:
+    if not present_stages:
         return
-    handles, labels = _crack_init_legend_entries(
-        plt_module, present_labels, highlight=highlight
+    handles, labels = _event_legend_entries(
+        plt_module, present_stages, event=event, highlight=highlight
     )
     fig.legend(
         handles,
@@ -714,12 +672,12 @@ def _draw_highlight_curve(
     *,
     table: LatentEmbeddingTable,
     projection: np.ndarray,
-    crack_labels: np.ndarray,
+    stage_labels: np.ndarray,
     trajectory_id: str,
     embedding_kind: str,
     color: str,
 ) -> None:
-    """Draw one trajectory as a curve with a star at its first post-crack-init point."""
+    """Draw one trajectory as a curve with a star at its first post-event point."""
     from matplotlib import patheffects  # type: ignore
 
     indices = np.flatnonzero(
@@ -737,13 +695,13 @@ def _draw_highlight_curve(
         zorder=5,
         path_effects=[patheffects.withStroke(linewidth=4.5, foreground="white")],
     )
-    is_post = crack_labels[indices] == CRACK_INIT_POST_LABEL
+    is_post = stage_labels[indices] == EVENT_STAGE_POST
     if np.any(is_post):
-        crack_init_point = points[int(np.argmax(is_post))]
+        event_point = points[int(np.argmax(is_post))]
         axis.plot(
-            crack_init_point[0],
-            crack_init_point[1],
-            marker=HIGHLIGHT_CRACK_INIT_MARKER,
+            event_point[0],
+            event_point[1],
+            marker=HIGHLIGHT_EVENT_MARKER,
             linestyle="None",
             markersize=18,
             markerfacecolor=color,
@@ -759,7 +717,7 @@ def _plot_manuscript_figure(
     projection: np.ndarray,
     embedding_kind: str,
     projection_name: str,
-    crack_init_delta_cutoff: float,
+    event: EventSpec | None,
     output_path: Path,
     highlight_trajectory_id: str | None = None,
 ) -> Path | None:
@@ -776,22 +734,20 @@ def _plot_manuscript_figure(
 
     points = projection[mask]
     timestep = np.asarray(table.timestep, dtype=np.float32)[mask]
-    full_crack_labels, has_crack_init = _crack_init_stage_labels(
-        table, crack_init_delta_cutoff=crack_init_delta_cutoff
-    )
-    crack_labels = full_crack_labels[mask]
-    present_labels = _present_crack_init_labels(crack_labels)
+    full_stage_labels, has_event = _event_stage_labels(table, event=event)
+    stage_labels = full_stage_labels[mask]
+    present_stages = _present_event_stages(stage_labels)
 
     fig, axis = plt.subplots(figsize=(6.5, 5.5))
     scatter = None
-    for label in present_labels:
-        stage_mask = crack_labels == label
+    for stage in present_stages:
+        stage_mask = stage_labels == stage
         scatter = axis.scatter(
             points[stage_mask, 0],
             points[stage_mask, 1],
             c=timestep[stage_mask],
             cmap="viridis",
-            marker=CRACK_INIT_MARKERS[label],
+            marker=EVENT_STAGE_MARKERS[stage],
             s=40,
             alpha=0.85,
             linewidths=0.0,
@@ -802,7 +758,7 @@ def _plot_manuscript_figure(
             axis,
             table=table,
             projection=projection,
-            crack_labels=full_crack_labels,
+            stage_labels=full_stage_labels,
             trajectory_id=highlight_trajectory_id,
             embedding_kind=embedding_kind,
             color=HIGHLIGHT_TIMESTEP_COLOR,
@@ -818,9 +774,14 @@ def _plot_manuscript_figure(
         colorbar.set_label("timestep", fontsize=13)
         colorbar.ax.tick_params(labelsize=11)
 
-    if has_crack_init:
-        _add_crack_init_legend(
-            fig, plt, present_labels, highlight=highlight_trajectory_id is not None
+    if has_event:
+        assert event is not None
+        _add_event_legend(
+            fig,
+            plt,
+            present_stages,
+            event=event,
+            highlight=highlight_trajectory_id is not None,
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -834,7 +795,7 @@ def _plot_manuscript_embedding_kind_figure(
     table: LatentEmbeddingTable,
     projection: np.ndarray,
     projection_name: str,
-    crack_init_delta_cutoff: float,
+    event: EventSpec | None,
     output_path: Path,
     highlight_trajectory_id: str | None = None,
 ) -> Path | None:
@@ -849,24 +810,22 @@ def _plot_manuscript_embedding_kind_figure(
     if len(kinds_present) < 2:
         return None
 
-    full_crack_labels, has_crack_init = _crack_init_stage_labels(
-        table, crack_init_delta_cutoff=crack_init_delta_cutoff
-    )
-    present_labels = _present_crack_init_labels(full_crack_labels)
-    stages = present_labels or [CRACK_INIT_PRE_LABEL]
+    full_stage_labels, has_event = _event_stage_labels(table, event=event)
+    present_stages = _present_event_stages(full_stage_labels)
+    stages = present_stages or [EVENT_STAGE_PRE]
 
     fig, axis = plt.subplots(figsize=(6.5, 5.5))
     for kind in kinds_present:
         kind_mask = table.embedding_kind == kind
-        for label in stages:
-            stage_mask = kind_mask & (full_crack_labels == label)
+        for stage in stages:
+            stage_mask = kind_mask & (full_stage_labels == stage)
             if not np.any(stage_mask):
                 continue
             axis.scatter(
                 projection[stage_mask, 0],
                 projection[stage_mask, 1],
                 color=_embedding_kind_color(kind),
-                marker=CRACK_INIT_MARKERS[label],
+                marker=EVENT_STAGE_MARKERS[stage],
                 s=40,
                 alpha=0.85,
                 linewidths=0.0,
@@ -878,7 +837,7 @@ def _plot_manuscript_embedding_kind_figure(
                 axis,
                 table=table,
                 projection=projection,
-                crack_labels=full_crack_labels,
+                stage_labels=full_stage_labels,
                 trajectory_id=highlight_trajectory_id,
                 embedding_kind=kind,
                 color=HIGHLIGHT_KIND_COLORS.get(kind, HIGHLIGHT_TIMESTEP_COLOR),
@@ -909,9 +868,14 @@ def _plot_manuscript_embedding_kind_figure(
         frameon=False,
     )
 
-    if has_crack_init:
-        _add_crack_init_legend(
-            fig, plt, present_labels, highlight=highlight_trajectory_id is not None
+    if has_event:
+        assert event is not None
+        _add_event_legend(
+            fig,
+            plt,
+            present_stages,
+            event=event,
+            highlight=highlight_trajectory_id is not None,
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -932,7 +896,7 @@ def _plot_manuscript_grid_figure(
     tables: list[LatentEmbeddingTable],
     projections: list[np.ndarray],
     projection_name: str,
-    crack_init_delta_cutoff: float,
+    event: EventSpec | None,
     output_path: Path,
     highlight_trajectory_ids: list[str] | None = None,
 ) -> Path | None:
@@ -955,15 +919,13 @@ def _plot_manuscript_grid_figure(
         return None
 
     stage_labels = []
-    has_crack_init = False
+    has_event = False
     for table in tables:
-        labels, table_has_crack_init = _crack_init_stage_labels(
-            table, crack_init_delta_cutoff=crack_init_delta_cutoff
-        )
+        labels, table_has_event = _event_stage_labels(table, event=event)
         stage_labels.append(labels)
-        has_crack_init = has_crack_init or table_has_crack_init
-    present_labels = _present_crack_init_labels(np.concatenate(stage_labels))
-    stages = present_labels or [CRACK_INIT_PRE_LABEL]
+        has_event = has_event or table_has_event
+    present_stages = _present_event_stages(np.concatenate(stage_labels))
+    stages = present_stages or [EVENT_STAGE_PRE]
 
     timestep_mask = [
         np.isin(table.embedding_kind, row_kinds) for table in tables
@@ -994,8 +956,8 @@ def _plot_manuscript_grid_figure(
         for row, kind in enumerate(row_kinds):
             axis = axes[row, col]
             kind_mask = table.embedding_kind == kind
-            for label in stages:
-                stage_mask = kind_mask & (labels == label)
+            for stage in stages:
+                stage_mask = kind_mask & (labels == stage)
                 if not np.any(stage_mask):
                     continue
                 scatter = axis.scatter(
@@ -1005,7 +967,7 @@ def _plot_manuscript_grid_figure(
                     cmap="viridis",
                     vmin=vmin,
                     vmax=vmax,
-                    marker=CRACK_INIT_MARKERS[label],
+                    marker=EVENT_STAGE_MARKERS[stage],
                     s=40,
                     alpha=0.85,
                     linewidths=0.0,
@@ -1016,7 +978,7 @@ def _plot_manuscript_grid_figure(
                     axis,
                     table=table,
                     projection=projection,
-                    crack_labels=labels,
+                    stage_labels=labels,
                     trajectory_id=highlight_trajectory_ids[col],
                     embedding_kind=kind,
                     color=HIGHLIGHT_TIMESTEP_COLOR,
@@ -1025,15 +987,15 @@ def _plot_manuscript_grid_figure(
         overlay_axis = axes[2, col]
         for kind in row_kinds:
             kind_mask = table.embedding_kind == kind
-            for label in stages:
-                stage_mask = kind_mask & (labels == label)
+            for stage in stages:
+                stage_mask = kind_mask & (labels == stage)
                 if not np.any(stage_mask):
                     continue
                 overlay_axis.scatter(
                     projection[stage_mask, 0],
                     projection[stage_mask, 1],
                     color=_embedding_kind_color(kind),
-                    marker=CRACK_INIT_MARKERS[label],
+                    marker=EVENT_STAGE_MARKERS[stage],
                     s=40,
                     alpha=0.85,
                     linewidths=0.0,
@@ -1045,7 +1007,7 @@ def _plot_manuscript_grid_figure(
                     overlay_axis,
                     table=table,
                     projection=projection,
-                    crack_labels=labels,
+                    stage_labels=labels,
                     trajectory_id=highlight_trajectory_ids[col],
                     embedding_kind=kind,
                     color=HIGHLIGHT_KIND_COLORS[kind],
@@ -1089,9 +1051,13 @@ def _plot_manuscript_grid_figure(
         colorbar.set_label("timestep", fontsize=18)
         colorbar.ax.tick_params(labelsize=15)
 
-    if has_crack_init and present_labels:
-        handles, legend_labels = _crack_init_legend_entries(
-            plt, present_labels, highlight=highlight_trajectory_ids is not None
+    if has_event and present_stages:
+        assert event is not None
+        handles, legend_labels = _event_legend_entries(
+            plt,
+            present_stages,
+            event=event,
+            highlight=highlight_trajectory_ids is not None,
         )
         fig.legend(
             handles,
@@ -1114,17 +1080,25 @@ def plot_latent_projection(
     *,
     embedding_files: Iterable[str | Path],
     output_dir: str | Path,
-    physical_column: str | None = None,
+    physical_columns: Iterable[str] | str | None = None,
     formats: Iterable[str] = ("pdf",),
     include_umap: bool = True,
     random_state: int = 0,
     embedding_kind: str | None = "autoregressive",
     projection_fit_kind: str = "auto",
-    crack_init_delta_cutoff: float = 0.02,
+    event: EventSpec | None = None,
     max_trajectory_length: int | None = None,
     descr: str | None = None,
     highlight_trajectory: str | None = None,
 ) -> dict[str, Any]:
+    """Render PCA/UMAP projections of latent embedding files.
+
+    physical_columns: numeric columns for physical-color plots. When omitted, only
+        paired_latent_l2 is plotted (if present).
+    event: optional threshold event. When given and its column is present in every
+        file, an event-stage plot ``latent_<proj>_<slug>`` is rendered and the
+        manuscript figures mark pre/post stages and the event point.
+    """
     all_tables = [
         _filter_max_trajectory_length(load_latent_embedding(path), max_trajectory_length)
         for path in embedding_files
@@ -1151,7 +1125,7 @@ def plot_latent_projection(
     normalized_formats = tuple(sorted({str(fmt).lower().lstrip(".") for fmt in formats}))
     if not normalized_formats:
         raise ValueError("At least one output format is required.")
-    physical_columns = _physical_columns_to_plot(plotted_tables, physical_column)
+    resolved_physical_columns = _physical_columns_to_plot(plotted_tables, physical_columns)
     fit_masks = [
         _fit_mask_for_kind(table, projection_fit_kind)
         for table in all_tables
@@ -1187,7 +1161,7 @@ def plot_latent_projection(
         len(set(table.embedding_kind.tolist())) > 1
         for table in all_tables
     )
-    render_crack_init_plot = _has_crack_init_column(plotted_tables)
+    render_event_plot = tables_have_event_column(plotted_tables, event)
 
     outputs: list[str] = []
     for projection_name, projections in projection_sets:
@@ -1204,7 +1178,7 @@ def plot_latent_projection(
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=None,
-                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    event=event,
                 )
                 outputs.append(str(rendered))
         if render_embedding_kind_plot:
@@ -1217,26 +1191,27 @@ def plot_latent_projection(
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=None,
-                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    event=event,
                 )
                 outputs.append(str(rendered))
-        if render_crack_init_plot:
+        if render_event_plot:
+            assert event is not None
             for fmt in normalized_formats:
-                path = output_root / f"latent_{projection_name}_crack_init.{fmt}"
+                path = output_root / f"latent_{projection_name}_{event.slug}.{fmt}"
                 rendered = _plot_projection_grid(
                     tables=plotted_tables,
                     projections=[
                         projection[mask]
                         for projection, mask in zip(projections, plotted_masks)
                     ],
-                    color_mode="crack_init",
+                    color_mode="event",
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=None,
-                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    event=event,
                 )
                 outputs.append(str(rendered))
-        for physical_column_name in physical_columns:
+        for physical_column_name in resolved_physical_columns:
             for fmt in normalized_formats:
                 path = output_root / f"latent_{projection_name}_{physical_column_name}.{fmt}"
                 rendered = _plot_projection_grid(
@@ -1249,7 +1224,7 @@ def plot_latent_projection(
                     output_path=path,
                     projection_name=projection_name,
                     physical_column=physical_column_name,
-                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    event=event,
                 )
                 outputs.append(str(rendered))
 
@@ -1269,7 +1244,7 @@ def plot_latent_projection(
                         projection=projection,
                         embedding_kind=kind,
                         projection_name=projection_name,
-                        crack_init_delta_cutoff=crack_init_delta_cutoff,
+                        event=event,
                         output_path=path,
                         highlight_trajectory_id=table_highlight,
                     )
@@ -1285,7 +1260,7 @@ def plot_latent_projection(
                     table=table,
                     projection=projection,
                     projection_name=projection_name,
-                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    event=event,
                     output_path=path,
                     highlight_trajectory_id=table_highlight,
                 )
@@ -1302,7 +1277,7 @@ def plot_latent_projection(
                     tables=all_tables,
                     projections=projections,
                     projection_name=projection_name,
-                    crack_init_delta_cutoff=crack_init_delta_cutoff,
+                    event=event,
                     output_path=path,
                     highlight_trajectory_ids=highlight_ids,
                 )
@@ -1313,15 +1288,17 @@ def plot_latent_projection(
         "output_dir": str(output_root),
         "output_paths": outputs,
         "config_ids": [table.config_id for table in all_tables],
-        "physical_column": physical_columns[0] if physical_columns else None,
-        "physical_columns": physical_columns,
+        "physical_column": resolved_physical_columns[0] if resolved_physical_columns else None,
+        "physical_columns": resolved_physical_columns,
         "umap_status": umap_status,
         "embedding_kind": embedding_kind or "all",
         "projection_fit_kind": projection_fit_kind,
         "resolved_projection_fit_kinds": resolved_fit_kinds,
-        "crack_init_delta_cutoff": crack_init_delta_cutoff,
-        "crack_init_status": (
-            "rendered" if render_crack_init_plot else "skipped_missing_delta_d_max"
+        "event": event.to_dict() if event is not None else None,
+        "event_status": (
+            "rendered"
+            if render_event_plot
+            else ("not_requested" if event is None else "skipped_missing_event_column")
         ),
         "max_trajectory_length": max_trajectory_length,
         "descr": descr,

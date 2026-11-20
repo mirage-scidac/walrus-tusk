@@ -9,10 +9,19 @@ import pytest
 from walrus_tusk.cli.plot_latent_teacher_drift import (
     _parse_labels,
     build_parser,
-    run_plot_latent_teacher_drift,
+    run_from_args,
 )
 from walrus_tusk.core import latent_teacher_drift
+from walrus_tusk.core.latent_events import EventSpec
 from walrus_tusk.core.latent_teacher_drift import plot_latent_teacher_drift
+
+
+CRACK_EVENT = EventSpec(
+    column="delta_d_max",
+    threshold=0.02,
+    label="crack init",
+    slug="crack_init",
+)
 
 
 def _write_teacher_drift_embeddings(
@@ -64,7 +73,7 @@ def test_plot_latent_teacher_drift_renders_outputs(tmp_path: Path) -> None:
     result = plot_latent_teacher_drift(
         embedding_files=[first, second],
         output_dir=tmp_path / "plots",
-        crack_init_delta_cutoff=0.02,
+        event=CRACK_EVENT,
         normalization="teacher-step",
         window_start=0,
         window_end=1,
@@ -114,6 +123,7 @@ def test_plot_latent_teacher_drift_caps_series_after_crack_init(
     )
 
     result = plot_latent_teacher_drift(
+        event=CRACK_EVENT,
         embedding_files=[embeddings],
         output_dir=tmp_path / "plots",
         normalization="raw",
@@ -165,9 +175,10 @@ def test_plot_latent_teacher_drift_uses_custom_legend_labels(
 
     monkeypatch.setattr(matplotlib.axes.Axes, "legend", recording_legend)
 
-    run_plot_latent_teacher_drift(
+    plot_latent_teacher_drift(
         embedding_files=[first, second],
         output_dir=tmp_path / "plots",
+        event=CRACK_EVENT,
         window_start=0,
         window_end=1,
         labels=_parse_labels(args.labels),
@@ -176,6 +187,7 @@ def test_plot_latent_teacher_drift_uses_custom_legend_labels(
     assert legend_labels[0] == [r"$M_\phi$", r"$M_{\phi \boldsymbol{u}}$"]
     with pytest.raises(ValueError, match="unknown config_ids"):
         plot_latent_teacher_drift(
+            event=CRACK_EVENT,
             embedding_files=[first],
             output_dir=tmp_path / "plots",
             labels={"missing": "x"},
@@ -210,19 +222,11 @@ def test_plot_latent_teacher_drift_cli_runner(tmp_path: Path) -> None:
         ]
     )
 
-    result = run_plot_latent_teacher_drift(
-        embedding_files=[Path(path) for path in args.embedding_files],
-        output_dir=Path(args.output_dir),
-        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
-        normalization=args.normalization,
-        spread=args.spread,
-        window_start=args.window_start,
-        window_end=args.window_end,
-        include_raw_diagnostic=args.include_raw_diagnostic,
-        max_trajectory_length=args.max_trajectory_length,
-        time_axis=args.time_axis,
-    )
+    with pytest.warns(FutureWarning, match="crack-init-delta-cutoff is deprecated"):
+        result = run_from_args(args)
 
+    assert result["event"]["column"] == "delta_d_max"
+    assert result["event"]["threshold"] == 0.02
     assert result["normalization"] == "raw"
     assert result["spread"] == "minmax"
     assert result["max_trajectory_length"] == 100
@@ -268,7 +272,7 @@ def test_fraction_time_axis_rescales_crack_init_to_failure(tmp_path: Path) -> No
 
     series, skipped, _ = latent_teacher_drift._trajectory_series(
         table,
-        delta_cutoff=0.02,
+        event=CRACK_EVENT,
         normalization="raw",
         time_axis="fraction",
     )
@@ -299,7 +303,7 @@ def test_fraction_time_axis_skips_trajectory_failing_at_crack_init(tmp_path: Pat
 
     series, skipped, _ = latent_teacher_drift._trajectory_series(
         table,
-        delta_cutoff=0.02,
+        event=CRACK_EVENT,
         normalization="raw",
         time_axis="fraction",
     )
@@ -314,7 +318,146 @@ def test_fraction_time_axis_rejects_max_trajectory_length(tmp_path: Path) -> Non
 
     with pytest.raises(ValueError, match="max_trajectory_length"):
         plot_latent_teacher_drift(
+            event=CRACK_EVENT,
             embedding_files=[embeddings],
             output_dir=tmp_path / "plots",
             max_trajectory_length=10,
         )
+
+
+def test_plot_latent_teacher_drift_cli_event_spec_matches_deprecated_flag(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "M_d.npz"
+    _write_teacher_drift_embeddings(embeddings, config_id="M_d")
+    common = [str(embeddings), "--normalization", "raw", "--no-raw-diagnostic"]
+
+    new_result = run_from_args(
+        build_parser().parse_args(
+            common
+            + [
+                "--output-dir",
+                str(tmp_path / "new"),
+                "--event-spec",
+                str(_write_event_spec(tmp_path / "crack_init.yaml")),
+            ]
+        )
+    )
+    with pytest.warns(FutureWarning):
+        old_result = run_from_args(
+            build_parser().parse_args(
+                common
+                + ["--output-dir", str(tmp_path / "old"), "--crack-init-delta-cutoff", "0.02"]
+            )
+        )
+
+    assert new_result["event"] == old_result["event"]
+    assert sorted(Path(path).name for path in new_result["output_paths"]) == sorted(
+        Path(path).name for path in old_result["output_paths"]
+    )
+
+
+def test_plot_latent_teacher_drift_cli_rejects_mixed_event_flags(tmp_path: Path) -> None:
+    embeddings = tmp_path / "M_d.npz"
+    _write_teacher_drift_embeddings(embeddings, config_id="M_d")
+    args = build_parser().parse_args(
+        [
+            str(embeddings),
+            "--output-dir",
+            str(tmp_path / "plots"),
+            "--event-spec",
+            str(_write_event_spec(tmp_path / "crack_init.yaml")),
+            "--crack-init-delta-cutoff",
+            "0.02",
+        ]
+    )
+
+    with pytest.raises(ValueError, match="deprecated event flags"):
+        run_from_args(args)
+
+
+def test_plot_latent_teacher_drift_cli_implicit_legacy_event_warns(tmp_path: Path) -> None:
+    embeddings = tmp_path / "M_d.npz"
+    _write_teacher_drift_embeddings(embeddings, config_id="M_d")
+    args = build_parser().parse_args(
+        [str(embeddings), "--output-dir", str(tmp_path / "plots"), "--no-raw-diagnostic"]
+    )
+
+    with pytest.warns(FutureWarning, match="implicit crack-init event"):
+        result = run_from_args(args)
+
+    assert result["event"]["slug"] == "crack_init"
+
+
+def test_plot_latent_teacher_drift_without_event_uses_trajectory_time(
+    tmp_path: Path,
+) -> None:
+    embeddings = tmp_path / "M_d.npz"
+    _write_teacher_drift_embeddings(embeddings, config_id="M_d")
+    with np.load(embeddings) as payload:
+        data = {name: payload[name] for name in payload.files if name != "delta_d_max"}
+    np.savez_compressed(embeddings, **data)
+
+    result = run_from_args(
+        build_parser().parse_args(
+            [str(embeddings), "--output-dir", str(tmp_path / "plots"), "--no-raw-diagnostic"]
+        )
+    )
+
+    assert result["event"] is None
+    assert result["num_trajectory_series"] == 2
+    assert {Path(path).name for path in result["output_paths"]} == {
+        "latent_teacher_drift_fraction.pdf",
+        "latent_teacher_drift_spaghetti_fraction.pdf",
+        "latent_teacher_drift_window_summary_fraction.pdf",
+    }
+    table = latent_teacher_drift.load_latent_embedding(embeddings)
+    series, skipped, _ = latent_teacher_drift._trajectory_series(
+        table, event=None, normalization="raw", time_axis="timesteps"
+    )
+    assert skipped == []
+    assert [item.relative_time.tolist() for item in series] == [[0.0, 1.0, 2.0]] * 2
+
+
+def test_plot_latent_teacher_drift_event_spec_file(tmp_path: Path) -> None:
+    embeddings = tmp_path / "M_d.npz"
+    _write_teacher_drift_embeddings(embeddings, config_id="M_d")
+    spec = tmp_path / "event.yaml"
+    spec.write_text(
+        "column: delta_d_max\nthreshold: 0.02\nlabel: onset\nslug: onset\n",
+        encoding="utf-8",
+    )
+    args = build_parser().parse_args(
+        [
+            str(embeddings),
+            "--output-dir",
+            str(tmp_path / "plots"),
+            "--event-spec",
+            str(spec),
+            "--no-raw-diagnostic",
+            "--time-axis",
+            "timesteps",
+        ]
+    )
+
+    result = run_from_args(args)
+
+    names = {Path(path).name for path in result["output_paths"]}
+    assert "latent_teacher_drift_since_onset.pdf" in names
+    assert result["event"]["label"] == "onset"
+
+
+def _write_event_spec(path: Path, **overrides: object) -> Path:
+    spec = {
+        "column": "delta_d_max",
+        "threshold": 0.02,
+        "label": "crack init",
+        "slug": "crack_init",
+        **overrides,
+    }
+    path.write_text(
+        "".join(f"{key}: {value!r}\n" if isinstance(value, str) else f"{key}: {value}\n"
+                for key, value in spec.items()),
+        encoding="utf-8",
+    )
+    return path

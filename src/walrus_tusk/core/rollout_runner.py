@@ -39,15 +39,21 @@ def rollout_visualization_config(
     format_override: str | None,
     inference_cfg: dict[str, Any],
     field_override: str | None,
-) -> tuple[set[str], str]:
-    field = field_override or inference_cfg.get("visualization_field") or "damage"
+) -> tuple[set[str], str | None]:
+    """Resolve rollout visualization formats and field.
+
+    The field is None when not configured; it then resolves to the first variable
+    field when rendering.
+    """
+    raw_field = field_override or inference_cfg.get("visualization_field")
+    field = str(raw_field) if raw_field else None
     if not generate_visualizations:
-        return set(), str(field)
+        return set(), field
     raw_format = format_override or inference_cfg.get("rollout_visualization_format")
     if raw_format is None:
         raw_format = "mp4"
     formats = rollout_visualization_formats({"rollout_visualization_format": raw_format})
-    return formats, str(field)
+    return formats, field
 
 
 def _resolve_rollout_paths(
@@ -283,7 +289,7 @@ def rollout(
     well_base_path: str | Path | None = None,
     generate_visualizations: bool = False,
     visualization_formats: Iterable[str] | None = None,
-    visualization_field: str = "damage",
+    visualization_field: str | None = None,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     log_fn = log or _default_log

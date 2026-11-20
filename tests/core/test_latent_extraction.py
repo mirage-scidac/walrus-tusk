@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -145,7 +146,8 @@ def squared_damage_error(*, predicted_fields, reference_fields, sample, steps, t
         ]
         np.testing.assert_allclose(payload["density_mean"], [0.5, 0.5, 0.5, 0.5])
         np.testing.assert_allclose(payload["damage_max"], [35.0, 47.0, 35.0, 47.0])
-        np.testing.assert_allclose(payload["delta_d_max"], [12.0, 12.0, 12.0, 12.0])
+        # Domain-specific columns (e.g. delta_d_max) now come from custom metrics only.
+        assert "delta_d_max" not in payload.files
         np.testing.assert_allclose(payload["damage_mae"], [29.5, 41.5, 29.5, 41.5])
         np.testing.assert_allclose(
             payload["damage_mse_custom"],
@@ -156,6 +158,9 @@ def squared_damage_error(*, predicted_fields, reference_fields, sample, steps, t
         np.testing.assert_allclose(payload["latent_l2_to_teacher"], [0.0, 0.0, 0.0, 0.0])
         assert "unit_config" in str(payload["metadata_json"])
         assert "include_teacher_forced" in str(payload["metadata_json"])
+        metadata = json.loads(str(payload["metadata_json"]))
+        assert set(metadata["provenance"]) == {"walrus_tusk", "walrus"}
+        assert set(metadata["provenance"]["walrus_tusk"]) == {"version", "git_commit", "git_dirty"}
 
 
 def test_extract_latents_resumes_existing_output(tmp_path: Path) -> None:

@@ -4,8 +4,10 @@ import argparse
 from pathlib import Path
 
 from omegaconf import OmegaConf
+import pytest
 
 from walrus_tusk.cli import main as cli_main
+from walrus_tusk.core.latent_events import EventSpec
 
 
 def test_unified_cli_rollout_subcommand_dispatches(monkeypatch) -> None:
@@ -196,7 +198,7 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
         return {"output_paths": ["plot.png"]}
 
     monkeypatch.setattr(
-        cli_main,
+        cli_main.plot_latent_projection_cli,
         "run_plot_latent_projection",
         fake_run_plot_latent_projection,
     )
@@ -229,22 +231,72 @@ def test_unified_cli_plot_latent_projection_dispatches(monkeypatch) -> None:
         ]
     )
 
-    args.handler(args)
+    with pytest.warns(FutureWarning, match="deprecated"):
+        args.handler(args)
 
     assert calls["embedding_files"] == [
         Path("first.npz").resolve(),
         Path("second.npz").resolve(),
     ]
     assert calls["output_dir"] == Path("plots").resolve()
-    assert calls["physical_column"] == "g_c_mean"
+    assert calls["physical_columns"] == ["g_c_mean"]
     assert calls["formats"] == ["png"]
     assert calls["include_umap"] is False
     assert calls["embedding_kind"] == "autoregressive"
     assert calls["projection_fit_kind"] == "teacher_forced"
-    assert calls["crack_init_delta_cutoff"] == 0.05
+    assert calls["event"] == EventSpec(
+        column="delta_d_max",
+        threshold=0.05,
+        label="crack init",
+        slug="crack_init",
+    )
     assert calls["max_trajectory_length"] == 100
     assert calls["descr"] == "run-a"
     assert calls["highlight_trajectory"] == "001"
+
+
+def test_unified_cli_plot_latent_projection_event_spec(monkeypatch, tmp_path: Path) -> None:
+    calls = {}
+
+    def fake_run_plot_latent_projection(**kwargs):
+        calls.update(kwargs)
+        return {"output_paths": []}
+
+    monkeypatch.setattr(
+        cli_main.plot_latent_projection_cli,
+        "run_plot_latent_projection",
+        fake_run_plot_latent_projection,
+    )
+
+    spec = tmp_path / "onset.yaml"
+    spec.write_text(
+        "column: onset_signal\nthreshold: 1.5\nop: '>='\nlabel: onset\nslug: onset\n",
+        encoding="utf-8",
+    )
+    args = cli_main.build_parser().parse_args(
+        [
+            "plot-latent-projection",
+            "first.npz",
+            "--output-dir",
+            "plots",
+            "--physical-column",
+            "a_mae",
+            "--physical-column",
+            "b_max",
+            "--event-spec",
+            str(spec),
+        ]
+    )
+    args.handler(args)
+
+    assert calls["physical_columns"] == ["a_mae", "b_max"]
+    assert calls["event"] == EventSpec(
+        column="onset_signal",
+        threshold=1.5,
+        op=">=",
+        label="onset",
+        slug="onset",
+    )
 
 
 def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
@@ -255,7 +307,7 @@ def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
         return {"output_paths": ["plot.png"]}
 
     monkeypatch.setattr(
-        cli_main,
+        cli_main.plot_latent_teacher_drift_cli,
         "run_plot_latent_teacher_drift",
         fake_run_plot_latent_teacher_drift,
     )
@@ -288,14 +340,17 @@ def test_unified_cli_plot_latent_teacher_drift_dispatches(monkeypatch) -> None:
         ]
     )
 
-    args.handler(args)
+    with pytest.warns(FutureWarning, match="deprecated"):
+        args.handler(args)
 
     assert calls["embedding_files"] == [
         Path("first.npz").resolve(),
         Path("second.npz").resolve(),
     ]
     assert calls["output_dir"] == Path("plots").resolve()
-    assert calls["crack_init_delta_cutoff"] == 0.03
+    assert calls["event"].column == "delta_d_max"
+    assert calls["event"].threshold == 0.03
+    assert calls["event"].op == ">"
     assert calls["normalization"] == "teacher-norm"
     assert calls["spread"] == "minmax"
     assert calls["window_start"] == 10.0
@@ -314,7 +369,7 @@ def test_unified_cli_probe_latent_decodability_dispatches(monkeypatch) -> None:
         return {"results": []}
 
     monkeypatch.setattr(
-        cli_main,
+        cli_main.probe_latent_decodability_cli,
         "run_probe_latent_decodability",
         fake_run_probe_latent_decodability,
     )
@@ -352,7 +407,7 @@ def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
         return {"output_path": "velocity.png"}
 
     monkeypatch.setattr(
-        cli_main,
+        cli_main.plot_latent_velocity_cli,
         "run_plot_latent_velocity",
         fake_run_plot_latent_velocity,
     )
@@ -390,7 +445,8 @@ def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
         ]
     )
 
-    args.handler(args)
+    with pytest.warns(FutureWarning, match="deprecated"):
+        args.handler(args)
 
     assert calls["embedding_files"] == [Path("embeddings.npz").resolve()]
     assert calls["output_path"] == Path("velocity.png").resolve()
@@ -398,8 +454,9 @@ def test_unified_cli_plot_latent_velocity_dispatches(monkeypatch) -> None:
     assert calls["max_trajectories"] == 2
     assert calls["initiation_column"] == "damage_max"
     assert calls["initiation_threshold"] == 0.5
-    assert calls["align_to_crack_init"] is True
-    assert calls["crack_init_delta_cutoff"] == 0.03
+    assert calls["event"].threshold == 0.03
+    assert calls["event"].op == ">="
+    assert calls["event"].slug == "crack_init"
     assert calls["spread"] == "minmax"
     assert calls["window_start"] == 5.0
     assert calls["window_end"] == 15.0

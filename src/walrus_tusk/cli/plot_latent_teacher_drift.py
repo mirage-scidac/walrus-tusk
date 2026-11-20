@@ -2,26 +2,20 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
+from walrus_tusk.cli._latent_event_args import add_event_arguments, event_from_args
+from walrus_tusk.core.latent_events import EventSpec
 from walrus_tusk.core.latent_teacher_drift import plot_latent_teacher_drift
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        "Plot autoregressive latent drift from teacher-forced state"
-    )
+def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "embedding_files",
         nargs="+",
         help="One or more .npz files produced by walrus-tusk extract-latents",
     )
     parser.add_argument("--output-dir", required=True, help="Directory where figures are written")
-    parser.add_argument(
-        "--crack-init-delta-cutoff",
-        type=float,
-        default=0.02,
-        help="First delta_d_max greater than this value defines crack init.",
-    )
     parser.add_argument(
         "--normalization",
         choices=["raw", "teacher-norm", "teacher-step"],
@@ -43,8 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="fraction",
         help=(
             "x-axis for drift plots. fraction rescales each trajectory so 0 is "
-            "crack init and 1 is its final (failure) timestep. timesteps uses "
-            "timesteps since crack init. Defaults to fraction."
+            "the event (or its first timestep without --event-spec) and 1 is its "
+            "final timestep. timesteps uses timesteps since the event, or raw "
+            "timesteps without an event. Defaults to fraction."
         ),
     )
     parser.add_argument(
@@ -52,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help=(
-            "Start of the post-init window for the summary plot, in --time-axis "
+            "Start of the post-event window for the summary plot, in --time-axis "
             "units. Defaults to 0.5 (fraction) or 20 (timesteps)."
         ),
     )
@@ -61,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help=(
-            "End of the post-init window for the summary plot, in --time-axis "
+            "End of the post-event window for the summary plot, in --time-axis "
             "units. Defaults to 1.0 (fraction) or 40 (timesteps)."
         ),
     )
@@ -70,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help=(
-            "Maximum number of timesteps after crack initiation to keep. "
+            "Maximum number of timesteps after the event to keep. "
             "Requires --time-axis timesteps."
         ),
     )
@@ -95,11 +90,19 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="CONFIG_ID=LABEL",
         help=(
             "Legend label for a config_id; matplotlib mathtext is supported, e.g. "
-            "--label 'my_config=$M_{\\phi \\mathcal{H}}$'. Can be repeated. "
+            "--label 'my_config=$M_1$'. Can be repeated. "
             "Unlabeled configs use their config_id."
         ),
     )
     parser.set_defaults(include_raw_diagnostic=True)
+    add_event_arguments(parser)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        "Plot autoregressive latent drift from teacher-forced state"
+    )
+    add_arguments(parser)
     return parser
 
 
@@ -117,7 +120,7 @@ def run_plot_latent_teacher_drift(
     *,
     embedding_files: list[Path],
     output_dir: Path,
-    crack_init_delta_cutoff: float = 0.02,
+    event: EventSpec | None = None,
     normalization: str = "teacher-step",
     spread: str = "std",
     window_start: float | None = None,
@@ -127,11 +130,11 @@ def run_plot_latent_teacher_drift(
     max_trajectory_length: int | None = None,
     time_axis: str = "fraction",
     labels: dict[str, str] | None = None,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     return plot_latent_teacher_drift(
         embedding_files=embedding_files,
         output_dir=output_dir,
-        crack_init_delta_cutoff=crack_init_delta_cutoff,
+        event=event,
         normalization=normalization,
         spread=spread,
         window_start=window_start,
@@ -144,12 +147,13 @@ def run_plot_latent_teacher_drift(
     )
 
 
-def main() -> None:
-    args = build_parser().parse_args()
-    result = run_plot_latent_teacher_drift(
-        embedding_files=[Path(path) for path in args.embedding_files],
-        output_dir=Path(args.output_dir),
-        crack_init_delta_cutoff=args.crack_init_delta_cutoff,
+def run_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    embedding_files = [Path(path).expanduser().resolve() for path in args.embedding_files]
+    event = event_from_args(args, embedding_files=embedding_files, implicit_legacy=True)
+    return run_plot_latent_teacher_drift(
+        embedding_files=embedding_files,
+        output_dir=Path(args.output_dir).expanduser().resolve(),
+        event=event,
         normalization=args.normalization,
         spread=args.spread,
         window_start=args.window_start,
@@ -160,6 +164,10 @@ def main() -> None:
         time_axis=args.time_axis,
         labels=_parse_labels(args.labels),
     )
+
+
+def main() -> None:
+    result = run_from_args(build_parser().parse_args())
     print("Latent teacher-drift plotting complete")
     for key, value in result.items():
         print(f"{key}: {value}")

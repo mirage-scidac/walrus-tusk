@@ -36,8 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--visualization-field",
-        default="damage",
-        help="Manifest variable field to visualize. Defaults to damage.",
+        default=None,
+        help="Manifest variable field to visualize. Defaults to the first variable field.",
     )
     return parser
 
@@ -47,7 +47,7 @@ def _visualization_config(
     format_override: str | None,
     field_override: str | None,
     generate_visualizations: bool,
-) -> tuple[set[str], str]:
+) -> tuple[set[str], str | None]:
     return rollout_visualization_config(
         generate_visualizations=generate_visualizations,
         format_override=format_override,

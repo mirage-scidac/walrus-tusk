@@ -16,8 +16,7 @@ It provides:
 The package is intentionally domain-agnostic — domain-specific data conversion, schemas, and task losses should live in separate packages that depend on `walrus-tusk`.
 
 ## Citing
-Please reach out to the authors if you use `walrus-tusk` in your research.
-We plan to release the adapter in a soon-to-be-submitted manuscript, and we would appreciate your citation
+A manuscript describing `walrus-tusk` is in preparation; citation details will be added here once the preprint is available.
 
 ## Installation
 
@@ -815,6 +814,13 @@ For local development across dependent checkouts, prefer editable installs (`pip
 1. Create a separate repository or package that depends on `walrus-tusk`.
 2. Provide example configs and a small demo dataset to validate the end-to-end workflow.
 3. Add tests that exercise both the conversion and the rendered Walrus config produced by `walrus-tusk`.
+
+## License
+
+`walrus-tusk` is released under the MIT License; see [LICENSE](LICENSE). The base
+Walrus configuration in `src/walrus_tusk/core/configs/base/` is adapted from
+[Walrus](https://github.com/PolymathicAI/walrus) (MIT License, Copyright (c) 2024
+Polymathic AI).
 
 ---
 

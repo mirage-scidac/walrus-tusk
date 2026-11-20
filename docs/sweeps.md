@@ -37,7 +37,7 @@ fixed:
   runtime.wandb_project_name: iceflow-hparam
 
 slurm:
-  account: garikipa_1359
+  account: <your_slurm_account>
   partition: gpu
   time: "08:00:00"
   mem: 32G

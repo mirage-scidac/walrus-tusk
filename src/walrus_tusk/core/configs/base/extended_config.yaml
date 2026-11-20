@@ -210,7 +210,7 @@ data:
     train:
       _target_: the_well.data.augmentation.RandomRotation90
       p: 1.0
-  well_base_path: /project2/garikipa_1359/projects/the_well/datasets
+  well_base_path: /path/to/the_well/datasets  # replaced by walrus-tusk finetune
   wandb_data_name: well_allmain_only
   module_parameters:
     _target_: walrus.data.MixedWellDataModule
@@ -303,7 +303,7 @@ data:
       flowbench_FPO_NS_2D_512x128_harmonics:
         include_filters: []
         exclude_filters: []
-        path: /mnt/gpuxl/polymathic/WellFormattedExternalData/flowbench/flowbench_FPO_NS_2D_512x128_harmonics
+        path: /path/to/WellFormattedExternalData/flowbench/flowbench_FPO_NS_2D_512x128_harmonics
 auto_resume: true
 folder_override: ''
 checkpoint_override: ''
@@ -319,7 +319,7 @@ logger:
   wandb_project_name: walrus_Training_Attempts
 checkpoint:
   _target_: walrus.trainer.checkpoints.CheckPointer
-  save_dir: /project2/garikipa_1359/projects/walrus-tusk/checkpoints #/mnt/home/polymathic/ceph/walrus_logging/runs/Walrus_ft_major_v2-wella-delta-Isotr[Space-Adapt-]-AdamW-0.0002/0/checkpoints
+  save_dir: ./outputs/walrus_tusk/checkpoints  # overridden by walrus-tusk finetune
   load_checkpoint_path: null
   coalesced_checkpoint_path: null
   save_best: true
@@ -327,4 +327,4 @@ checkpoint:
   align_fields: true
   load_chkpt_after_finetuning_expansion: false
 finetuning_mods: {}
-experiment_dir: /project2/garikipa_1359/projects/walrus-tusk/logging # /mnt/home/polymathic/ceph/walrus_logging/runs
+experiment_dir: ./outputs/walrus_tusk  # overridden by walrus-tusk finetune

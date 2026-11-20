@@ -3,14 +3,24 @@
 Extract processor latents from a trained checkpoint and visualize, probe, and
 compare them across models.
 
+A typical workflow:
+
+1. [Extract](#extracting-latents) latents to one `.npz` file per model.
+2. [Inspect](#inspecting-columns) the columns available for coloring and probing.
+3. Plot [2D projections](#projection-plots), [latent velocity](#latent-velocity),
+   or [drift from the teacher-forced state](#drift-from-the-teacher-forced-state).
+4. Optionally add [domain columns](#custom-columns) and an
+   [event](#events-optional) such as an onset, then
+   [probe](#linear-probes) what the latents encode.
+
+## Extracting latents
+
 `walrus-tusk` can extract pooled processor latents from a saved checkpoint
 without retraining. The extractor hooks the final Walrus processor block,
 spatially mean-pools the processor output before decoding, and writes a single
 standalone `.npz` file per config. Downstream plotting and probing commands
 consume only that `.npz` file.
 
-Extract embeddings:
-
 ```bash
 walrus-tusk extract-latents \
   --checkpoint-path /path/to/run/checkpoints/step_<number> \
@@ -21,47 +31,14 @@ walrus-tusk extract-latents \
   --device cuda
 ```
 
-Extraction writes resumable partial `.npz` files as it goes. By default it
-saves after every 5 completed trajectories and resumes from `--output-path` if
-the command is restarted:
+By default, extraction records two latents per timestep in the `embedding_kind`
+column:
 
-```bash
-walrus-tusk extract-latents \
-  --checkpoint-path /path/to/run/checkpoints/step_<number> \
-  --effective-config-path /path/to/run/effective_config.yaml \
-  --dataset-path /path/to/valid_or_test_trajectories \
-  --output-path /path/to/latents/config_name.npz \
-  --config-id config_name \
-  --save-every-trajectories 5
-```
+- `autoregressive`: the latent during the model's own rollout.
+- `teacher_forced`: the latent when the model is given the ground-truth input
+  window for each one-step prediction.
 
-Pass `--no-resume` to overwrite an existing output file instead of appending
-missing trajectories.
-
-The `.npz` contains `trajectory_id`, `timestep`, `embedding`, metadata, and
-cheap per-field summaries: `<field>_mean` and `<field>_max` for each reference
-field, `<field>_mean` for constant fields, and `<field>_mae`, `<field>_rmse`, and
-`<field>_max_abs_error` for predicted fields. Domain-specific columns come from
-`--custom-metric` (see below). The metadata also records provenance: the
-walrus-tusk and Walrus versions and git commits used for extraction.
-
-By default, latent extraction also records the latent state induced by ground
-truth context:
-
-```bash
-walrus-tusk extract-latents \
-  --checkpoint-path /path/to/run/checkpoints/step_<number> \
-  --effective-config-path /path/to/run/effective_config.yaml \
-  --dataset-path /path/to/valid_or_test_trajectories \
-  --output-path /path/to/latents/config_name_teacher_forced.npz \
-  --config-id config_name \
-  --device cuda
-```
-
-This writes both `autoregressive` and `teacher_forced` rows in the
-`embedding_kind` column. The teacher-forced embedding is produced by giving the
-model the ground-truth input window for each one-step prediction. The file also
-gets quantitative distance columns:
+The file also gets quantitative distance columns:
 
 - `paired_latent_l2`: L2 distance between the autoregressive embedding and the
   matching teacher-forced embedding at the same trajectory/timestep.
@@ -71,14 +48,43 @@ gets quantitative distance columns:
 To skip the teacher-forced pass and write rollout-context rows only, pass
 `--exclude-teacher-forced`.
 
-Plot the visual comparison and color by the latent-space distance:
+Extraction writes resumable partial `.npz` files as it goes. It saves after
+every `--save-every-trajectories` completed trajectories (default 5) and
+resumes from `--output-path` if the command is restarted. Pass `--no-resume` to
+overwrite an existing output file instead of appending missing trajectories.
+
+The `.npz` contains `trajectory_id`, `timestep`, `embedding`, metadata, and
+cheap per-field summaries: `<field>_mean` and `<field>_max` for each reference
+field, `<field>_mean` for constant fields, and `<field>_mae`, `<field>_rmse`, and
+`<field>_max_abs_error` for predicted fields. Domain-specific columns come from
+`--custom-metric` (see [Custom columns](#custom-columns)). The metadata also
+records provenance: the walrus-tusk and Walrus versions and git commits used for
+extraction.
+
+## Inspecting columns
+
+List available plottable/probe columns before choosing a color or target:
+
+```bash
+walrus-tusk inspect-latents /path/to/latents/config_name.npz
+```
+
+## Projection plots
+
+Project embeddings to 2D with PCA, and UMAP when `umap-learn` is installed
+(pass `--no-umap` for PCA only). Pass several files to compare models.
+`--physical-column` can be repeated; without it, only `paired_latent_l2` is
+used for physical coloring when present:
 
 ```bash
 walrus-tusk plot-latent-projection \
-  /path/to/latents/config_name_teacher_forced.npz \
+  /path/to/latents/model_a.npz \
+  /path/to/latents/model_b.npz \
   --output-dir /path/to/latent_plots \
-  --format pdf \
-  --max-trajectory-length 100
+  --physical-column <field>_mean \
+  --physical-column <field>_mae \
+  --max-trajectory-length 100 \
+  --format pdf
 ```
 
 When both embedding kinds are present, projection plotting also writes
@@ -88,7 +94,107 @@ latents and ground-truth-context latents land in the same projected space. It
 also writes `latent_pca_paired_latent_l2.pdf` and, if UMAP is enabled,
 `latent_umap_paired_latent_l2.pdf`.
 
-## Optional events
+Three options control files with both embedding kinds:
+
+- `--embedding-kind` controls which rows are plotted in trajectory, timestep,
+  and physical-color plots. The default is `autoregressive`, so those plots show
+  rollout-context points. Use `--embedding-kind teacher_forced` to plot only
+  ground-truth-context points, or `--embedding-kind all` to plot both row types
+  in those plots.
+- `--projection-fit-kind` controls which rows are used to fit the PCA/UMAP
+  coordinate system. The selected/plotted rows from `--embedding-kind` are then
+  transformed into that fitted coordinate system. The default is `auto`, which
+  fits on `teacher_forced` rows when a file contains both kinds; otherwise it
+  fits on all available rows. Pass `all` to fit on all rows together.
+- `--max-trajectory-length` caps each trajectory stream before fitting and
+  plotting projections. For paired files, autoregressive and teacher-forced
+  streams are capped separately.
+
+In other words, `--embedding-kind` is a row filter for what appears in the
+figure, while `--projection-fit-kind` defines the 2D map those rows are placed
+into. The `latent_*_embedding_kind.pdf` comparison plot is the exception: when
+both row types are present, it always shows both `autoregressive` and
+`teacher_forced` rows so their markers can be compared directly. To reproduce
+an older rollout-only projection from a paired file, filter to autoregressive
+rows and fit on those rows:
+
+```bash
+walrus-tusk plot-latent-projection \
+  /path/to/latents/config_name.npz \
+  --output-dir /path/to/latent_plots_autoregressive \
+  --embedding-kind autoregressive \
+  --projection-fit-kind autoregressive \
+  --random-state 0 \
+  --format pdf
+```
+
+## Latent velocity
+
+Plot latent step-to-step velocity for one model:
+
+```bash
+walrus-tusk plot-latent-velocity \
+  /path/to/latents/model_a.npz \
+  --output /path/to/latent_velocity.png \
+  --max-trajectories 4
+```
+
+For model comparisons, write the velocity plot collection with `--output-dir`:
+
+```bash
+walrus-tusk plot-latent-velocity \
+  /path/to/latents/model_a.npz \
+  /path/to/latents/model_b.npz \
+  --output-dir /path/to/latent_velocity_plots \
+  --max-trajectory-length 100 \
+  --spread std
+```
+
+The collection writes `latent_velocity.pdf` with all models on the same axes and
+`latent_velocity_spaghetti.pdf` with one faint line per trajectory. Use
+`--spread minmax` for an envelope instead of mean ± 1 SD. With an
+[event](#events-optional), trajectories are aligned at the event, the files are
+named `latent_velocity_since_<slug>.pdf` and
+`latent_velocity_spaghetti_since_<slug>.pdf`, `--max-trajectory-length` caps the
+plotted window after the event, and `latent_velocity_window_summary.pdf`
+summarizes the post-event window from `--window-start` to `--window-end`.
+
+## Drift from the teacher-forced state
+
+Plot how far each autoregressive latent drifts from the matching teacher-forced
+latent:
+
+```bash
+walrus-tusk plot-latent-teacher-drift \
+  /path/to/latents/model_a.npz \
+  /path/to/latents/model_b.npz \
+  --output-dir /path/to/latent_teacher_drift
+```
+
+This command filters to `embedding_kind == autoregressive` and uses
+`latent_l2_to_teacher` as the drift signal. `--time-axis fraction` (the default)
+rescales each trajectory so 0 is the event (or the first timestep without an
+event) and 1 is its final timestep; `--time-axis timesteps` uses timesteps since
+the event (or raw timesteps). `--window-start/--window-end` are in `--time-axis`
+units. It writes, with `<since>` = `_since_<slug>` when an event is given and
+`<frac>` = `_fraction` for the fraction axis:
+
+- `latent_teacher_drift<since><frac>.pdf`: mean drift with a spread band.
+- `latent_teacher_drift_spaghetti<frac>.pdf`: one faint line per trajectory.
+- `latent_teacher_drift_window_summary<frac>.pdf`: per-trajectory mean drift over
+  the requested window.
+- `latent_teacher_drift<since><frac>_raw.pdf`: raw drift diagnostic when a
+  normalized plot is requested.
+
+Use `--normalization raw` only when comparing embedding spaces with similar
+dimensions and activation scales. `--normalization teacher-norm` divides by the
+matching teacher-forced embedding norm. The default,
+`--normalization teacher-step`, divides by each trajectory's average
+teacher-forced latent step size, making cross-config comparisons less sensitive
+to embedding scale. `--max-trajectory-length` (with `--time-axis timesteps`)
+caps the post-event window included in the drift curves.
+
+## Events (optional)
 
 Plotting works without any domain knowledge. If your project has a meaningful
 transition (an onset, a failure, a phase change), describe it once in a small
@@ -105,7 +211,8 @@ slug: onset               # used in output filenames
 # optional: pre_label, post_label, embedding_kind
 ```
 
-The column usually comes from a `--custom-metric` at extraction. With an event:
+The column usually comes from a [`--custom-metric`](#custom-columns) at
+extraction. With an event:
 
 - `plot-latent-projection` also writes `latent_pca_<slug>.pdf` (and the UMAP
   version), splitting points into pre/post stages, and marks the stages and the
@@ -116,7 +223,7 @@ The column usually comes from a `--custom-metric` at extraction. With an event:
 
 ```bash
 walrus-tusk plot-latent-projection \
-  /path/to/latents/config_name_teacher_forced.npz \
+  /path/to/latents/config_name.npz \
   --output-dir /path/to/latent_plots \
   --event-spec onset_event.yaml
 ```
@@ -132,55 +239,23 @@ functions.
 > when no `--event-spec` is given. Use an event spec instead; this compatibility
 > will be removed in a future release.
 
-Two plotting options control paired latent files:
+## Custom columns
 
-- `--embedding-kind` controls which rows are plotted in trajectory, timestep,
-  and physical-color plots. The default is `autoregressive`, so those plots show
-  rollout-context points. Use `--embedding-kind teacher_forced` to plot only
-  ground-truth-context points, or `--embedding-kind all` to plot both row types
-  in those plots.
-- `--projection-fit-kind` controls which rows are used to fit the PCA/UMAP
-  coordinate system. The selected/plotted rows from `--embedding-kind` are then
-  transformed into that fitted coordinate system. The default is `auto`, which
-  fits on `teacher_forced` rows when a file contains both kinds; otherwise it
-  fits on all available rows.
-- `--max-trajectory-length` caps each trajectory stream before fitting and
-  plotting projections. For paired files, autoregressive and teacher-forced
-  streams are capped separately.
-
-In other words, `--embedding-kind` is a row filter for what appears in the
-figure, while `--projection-fit-kind` defines the 2D map those rows are placed
-into. The `latent_*_embedding_kind.pdf` comparison plot is the exception: when
-both row types are present, it always shows both `autoregressive` and
-`teacher_forced` rows so their markers can be compared directly. To reproduce
-an older rollout-only projection from a teacher-forced file, filter to
-autoregressive rows and fit on those rows:
-
-```bash
-walrus-tusk plot-latent-projection \
-  /path/to/latents/config_name_teacher_forced.npz \
-  --output-dir /path/to/latent_plots_autoregressive \
-  --embedding-kind autoregressive \
-  --projection-fit-kind autoregressive \
-  --random-state 0 \
-  --format pdf
-```
-
-To intentionally fit PCA/UMAP on all rows together, pass
-`--projection-fit-kind all`.
+### During extraction
 
 You can compute custom per-timestep losses during extraction by passing a
-standalone Python callable. Save a file such as `custom_latent_metrics.py`:
+standalone Python callable. Save a file such as `custom_latent_metrics.py`
+(replace `my_field` with one of your predicted fields):
 
 ```python
 import numpy as np
 
-def damage_mse(*, predicted_fields, reference_fields, sample, steps, trajectory_path):
-    pred = predicted_fields["damage"].detach().cpu().numpy()[:, :steps]
-    ref = np.asarray(reference_fields["damage"], dtype=np.float32)[:, :steps]
+def my_field_mse(*, predicted_fields, reference_fields, sample, steps, trajectory_path):
+    pred = predicted_fields["my_field"].detach().cpu().numpy()[:, :steps]
+    ref = np.asarray(reference_fields["my_field"], dtype=np.float32)[:, :steps]
     err = pred - ref
     mse = np.mean(err * err, axis=tuple(range(2, err.ndim)))[0]
-    return {"damage_mse_custom": mse}
+    return {"my_field_mse_custom": mse}
 ```
 
 Then include it in extraction:
@@ -192,7 +267,7 @@ walrus-tusk extract-latents \
   --dataset-path /path/to/valid_or_test_trajectories \
   --output-path /path/to/latents/config_name.npz \
   --config-id config_name \
-  --custom-metric ./custom_latent_metrics.py:damage_mse
+  --custom-metric ./custom_latent_metrics.py:my_field_mse
 ```
 
 The callable receives keyword arguments `predicted_fields`, `reference_fields`,
@@ -200,11 +275,7 @@ The callable receives keyword arguments `predicted_fields`, `reference_fields`,
 either a scalar or one value per extracted timestep. The returned columns can be
 used anywhere a physical column can be used.
 
-List available plottable/probe columns before choosing a color or target:
-
-```bash
-walrus-tusk inspect-latents /path/to/latents/config_name.npz
-```
+### From a CSV
 
 If you already computed a custom per-timestep loss outside `walrus-tusk`, merge
 it into the latent file before plotting. The CSV must contain columns that
@@ -239,110 +310,27 @@ walrus-tusk plot-latent-projection \
   --format pdf
 ```
 
-Project embeddings to 2D with PCA, and UMAP when `umap-learn` is installed
-(pass `--no-umap` for PCA only). `--physical-column` can be repeated; without
-it, only `paired_latent_l2` is used for physical coloring when present:
-
-```bash
-walrus-tusk plot-latent-projection \
-  /path/to/latents/M_d.npz \
-  /path/to/latents/M_du.npz \
-  --output-dir /path/to/latent_plots \
-  --physical-column g_c_mean \
-  --physical-column damage_mae \
-  --format pdf
-```
+## Linear probes
 
 Fit simple trajectory-split probes from the raw embeddings to physical targets:
 
 ```bash
 walrus-tusk probe-latent-decodability \
-  /path/to/latents/M_d.npz \
-  /path/to/latents/M_du.npz \
+  /path/to/latents/model_a.npz \
+  /path/to/latents/model_b.npz \
   --output-csv /path/to/latent_probe.csv \
-  --continuous-target damage_max \
-  --initiation-column damage_max \
+  --continuous-target <field>_max \
+  --initiation-column <field>_max \
   --initiation-threshold 0.95
 ```
 
 `--continuous-target` is required. The binary initiation probe is explicit: pass
-both `--initiation-column` and `--initiation-threshold`. If your project provides a domain-specific
-initiation-time definition, add that label as a column to the embeddings file
-or use the matching physical summary/threshold. Without those flags, the
-command reports only continuous-target R².
+both `--initiation-column` and `--initiation-threshold`. If your project provides
+a domain-specific initiation-time definition, add that label as a column to the
+embeddings file or use the matching physical summary/threshold. Without those
+flags, the command reports only continuous-target R².
 
-Plot latent step-to-step velocity:
-
-```bash
-walrus-tusk plot-latent-velocity \
-  /path/to/latents/M_d.npz \
-  --output /path/to/latent_velocity.png \
-  --max-trajectories 4 \
-  --initiation-column damage_max \
-  --initiation-threshold 0.95
-```
-
-For model comparisons, write the velocity plot collection. With an event spec,
-trajectories are aligned at the event:
-
-```bash
-walrus-tusk plot-latent-velocity \
-  /path/to/latents/M_d.npz \
-  /path/to/latents/M_du.npz \
-  /path/to/latents/M_extra.npz \
-  --output-dir /path/to/latent_velocity_plots \
-  --event-spec onset_event.yaml \
-  --max-trajectory-length 100 \
-  --spread std \
-  --window-start 20 \
-  --window-end 40
-```
-
-The collection writes `latent_velocity_since_<slug>.pdf` with all models on the
-same axes, `latent_velocity_spaghetti_since_<slug>.pdf` with one faint line per
-trajectory, and `latent_velocity_window_summary.pdf` summarizing the requested
-post-event window. Without an event the first two are written unaligned as
-`latent_velocity.pdf` and `latent_velocity_spaghetti.pdf`. Use `--spread minmax`
-for an envelope instead of mean ± 1 SD. With an event,
-`--max-trajectory-length` caps the plotted window after the event.
-
-Plot autoregressive latent drift from the matching teacher-forced latent state:
-
-```bash
-walrus-tusk plot-latent-teacher-drift \
-  /path/to/latents/M_d.npz \
-  /path/to/latents/M_du.npz \
-  --output-dir /path/to/latent_teacher_drift \
-  --event-spec onset_event.yaml \
-  --normalization teacher-step \
-  --time-axis timesteps \
-  --max-trajectory-length 100 \
-  --window-start 20 \
-  --window-end 40
-```
-
-This command filters to `embedding_kind == autoregressive` and uses
-`latent_l2_to_teacher` as the drift signal. `--time-axis fraction` (the default)
-rescales each trajectory so 0 is the event (or the first timestep without an
-event) and 1 is its final timestep; `--time-axis timesteps` uses timesteps since
-the event (or raw timesteps). `--window-start/--window-end` are in `--time-axis`
-units. It writes, with `<since>` = `_since_<slug>` when an event is given and
-`<frac>` = `_fraction` for the fraction axis:
-
-- `latent_teacher_drift<since><frac>.pdf`: mean drift with a spread band.
-- `latent_teacher_drift_spaghetti<frac>.pdf`: one faint line per trajectory.
-- `latent_teacher_drift_window_summary<frac>.pdf`: per-trajectory mean drift over
-  the requested window.
-- `latent_teacher_drift<since><frac>_raw.pdf`: raw drift diagnostic when a
-  normalized plot is requested.
-
-Use `--normalization raw` only when comparing embedding spaces with similar
-dimensions and activation scales. `--normalization teacher-norm` divides by the
-matching teacher-forced embedding norm. The default,
-`--normalization teacher-step`, divides by each trajectory's average
-teacher-forced latent step size, making cross-config comparisons less sensitive
-to embedding scale. `--max-trajectory-length` (with `--time-axis timesteps`)
-caps the post-event window included in the drift curves.
+## Demo
 
 The bundled local demo can exercise the full workflow after running
 `examples/demo/main.sh`:

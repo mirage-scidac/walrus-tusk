@@ -17,10 +17,10 @@ from walrus_tusk import rollout
 rollout_report = rollout(
     checkpoint_path="outputs/run/checkpoints/last",
     dataset_path="data/evaluation/run_001.h5",
-    dataset_id="active_matter_eval",
+    dataset_id="my_eval_set",
     generate_visualizations=True,
     visualization_formats={"mp4"},
-    visualization_field="damage",
+    visualization_field="my_field",
 )
 ```
 
@@ -57,15 +57,15 @@ model = WalrusPredictor.from_checkpoint(
     config_path="outputs/run/effective_config.yaml",
 )
 result = model.predict(sample)
-damage = result["damage"]
-result.create_visuals(output_dir="outputs/sample12", field="damage", formats=["mp4"])
+field_pred = result["my_field"]
+result.create_visuals(output_dir="outputs/sample12", field="my_field", formats=["mp4"])
 
 # For existing dump artifacts, no model load is needed:
 render_rollout_video(
-    ypred_path="outputs/run/viz/phase_field/full_trajectory_dumps/ypred_dataset_valid_epoch1_rank0_0.npy",
-    output_path="outputs/run/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4",
+    ypred_path="outputs/run/viz/<dataset>/full_trajectory_dumps/ypred_dataset_valid_epoch1_rank0_0.npy",
+    output_path="outputs/run/viz/<dataset>/my_field_comparison.mp4",
     channel_index=0,
-    image_output_dir="outputs/run/viz/phase_field/full_trajectory_dumps/damage_frames",
+    image_output_dir="outputs/run/viz/<dataset>/my_field_frames",
 )
 ```
 

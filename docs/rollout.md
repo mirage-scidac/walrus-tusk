@@ -14,29 +14,44 @@ walrus-tusk rollout \
   --dataset-path data/evaluation/run_001.h5
 ```
 
-Example call with more of the settings, including the flag to generate rollout visual, which field to use, and setting max-rollout-steps to a value that doesn't limit the progression:
+The manifest and effective config are found automatically next to the
+checkpoint. Outputs go to a new dataset-labeled folder under the run unless you
+pass `--output-dir`.
+
+Common options:
+
+- `--generate-rollout-visuals` renders prediction-vs-reference videos;
+  `--rollout-visualization-format` picks `gif`, `mp4`, or `both`.
+- `--visualization-field` selects the field to render. It defaults to the first
+  variable field in the training manifest.
+- `--max-rollout-steps` overrides the rollout length from the saved config
+  (200 in the base config). Set it at least as long as your trajectories to
+  roll out to the end.
+
 ```bash
 walrus-tusk rollout \
-  --checkpoint-path ./experiments/checkpoints/best/ \
-  --dataset-path ./data/file.hdf5 \
+  --checkpoint-path outputs/run/checkpoints/last \
+  --dataset-path data/evaluation/run_001.h5 \
   --generate-rollout-visuals \
   --rollout-visualization-format both \
-  --visualization-field latent_000 \
+  --visualization-field <field> \
   --max-rollout-steps 1000
 ```
 
-Render a side-by-side rollout video from existing Walrus `ypred`/`yref` dumps.
-The training manifest is enough to resolve `--visualization-field` when it
-contains `variable_field_names`. When `--visualization-field` is omitted,
-rollout commands render the first variable field:
+## Rendering videos from existing dumps
+
+Walrus writes `ypred`/`yref` dumps to
+`<run>/viz/<dataset>/full_trajectory_dumps/`. Render a side-by-side video from
+them without rerunning the model. The training manifest resolves
+`--visualization-field`; without it, the first variable field is rendered:
 
 ```bash
 walrus-tusk render-rollout-video \
-  --dump-dir outputs/run/viz/phase_field/full_trajectory_dumps \
+  --dump-dir outputs/run/viz/<dataset>/full_trajectory_dumps \
   --manifest-path outputs/run/walrus_tusk_manifest.yaml \
-  --output outputs/run/viz/phase_field/full_trajectory_dumps/damage_comparison.mp4 \
-  --visualization-field damage \
-  --image-output-dir outputs/run/viz/phase_field/full_trajectory_dumps/damage_frames
+  --output outputs/run/viz/<dataset>/<field>_comparison.mp4 \
+  --visualization-field <field> \
+  --image-output-dir outputs/run/viz/<dataset>/<field>_frames
 ```
 
 ## Experimental direct inference with `clean_rollout`
@@ -76,6 +91,8 @@ walrus-tusk clean_rollout \
 
 When `--output-path` is omitted, outputs are written beside the checkpoint run
 under `rollout_<timestamp>/`.
+
+## Exporting a model
 
 Export a trained checkpoint bundle for downstream inference:
 

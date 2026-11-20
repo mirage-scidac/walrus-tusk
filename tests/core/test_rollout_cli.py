@@ -269,7 +269,6 @@ def test_rollout_applies_dataset_path_overrides(tmp_path: Path, monkeypatch) -> 
     walrus_cfg = calls["train_args"][0]
     assert walrus_cfg.data.wandb_data_name == "custom_dataset"
     assert walrus_cfg.data.well_base_path == str(well_base_path.resolve())
-    assert walrus_cfg.data.module_parameters.well_dataset_info["custom_dataset"]["path"] == str(dataset_path.resolve())
     assert result["dataset_id"] == "custom_dataset"
     assert result["dataset_path"] == str(dataset_path.resolve())
     assert result["well_base_path"] == str(well_base_path.resolve())

@@ -40,14 +40,25 @@ conda install -n walrus-tusk -c conda-forge \
   ffmpeg imageio-ffmpeg
 ```
 
-4. Install Walrus (the underlying model library) in the environment. If you have a local sibling checkout of `walrus` you can install it editable, otherwise install via your project's preferred source (git, PyPI, or internal registry):
+4. Install Walrus (the underlying model library) at the tested commit
+   [`73f2cf6`](https://github.com/PolymathicAI/walrus/commit/73f2cf6b4c5871c8f5434802725b55666c66b5ab), then install
+   walrus-tusk itself:
 
 ```bash
-# if you have a local checkout of walrus next to this repo
+git clone https://github.com/PolymathicAI/walrus.git ../walrus
+git -C ../walrus checkout 73f2cf6b4c5871c8f5434802725b55666c66b5ab
 pip install -e ../walrus
-# then install walrus-tusk itself
 pip install -e .
 ```
+
+Or, without a local checkout:
+
+```bash
+pip install "walrus @ git+https://github.com/PolymathicAI/walrus.git@73f2cf6b4c5871c8f5434802725b55666c66b5ab"
+pip install -e .
+```
+
+Other Walrus versions may work but are untested.
 
 Use an editable install for iterative development across dependent repositories.
 

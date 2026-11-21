@@ -1,9 +1,10 @@
+# Field schema template. List your dataset's fields here: fields that already
+# exist in Walrus's field map need no entry under appended_fields; new fields get
+# an unused index (67 and up). This copy matches the heat-diffusion demo data.
 schema_version: 1
 appended_fields:
-  damage: 67
-  g_c: 68
+  diffusivity: 67
 variable_field_names:
-  - damage
+  - temperature
 constant_field_names:
-  - density
-  - g_c
+  - diffusivity

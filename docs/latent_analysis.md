@@ -332,37 +332,32 @@ flags, the command reports only continuous-target R².
 
 ## Demo
 
-The bundled local demo can exercise the full workflow after running
-`examples/demo/main.sh`:
+After the demo training (`examples/demo/main.sh`, about 7 minutes on CPU), run
+the latent workflow on the two validation trajectories of the heat-diffusion
+data. Each step takes a few minutes on CPU:
 
 ```bash
+RUN=examples/demo/outputs/demo
+DATA=examples/demo/data/heat_diffusion_demo/data/valid
+
 walrus-tusk extract-latents \
-  --checkpoint-path examples/demo/outputs/demo/checkpoints/step_10 \
-  --effective-config-path examples/demo/outputs/demo/effective_config.yaml \
-  --dataset-path tests/data/train \
-  --output-path examples/demo/outputs/demo/latents/demo_step10_full.npz \
-  --config-id demo_step10 \
+  --checkpoint-path $RUN/checkpoints/last \
+  --effective-config-path $RUN/effective_config.yaml \
+  --dataset-path $DATA \
+  --output-path $RUN/latents/demo.npz \
+  --config-id demo \
   --device cpu
 
-walrus-tusk plot-latent-projection \
-  examples/demo/outputs/demo/latents/demo_step10_full.npz \
-  --output-dir examples/demo/outputs/demo/latent_plots \
-  --physical-column g_c_mean \
-  --no-umap \
-  --format pdf
+walrus-tusk inspect-latents $RUN/latents/demo.npz
 
-walrus-tusk probe-latent-decodability \
-  examples/demo/outputs/demo/latents/demo_step10_full.npz \
-  --output-csv examples/demo/outputs/demo/latent_probe/demo_step10_probe.csv \
-  --continuous-target damage_max \
-  --initiation-column damage_max \
-  --initiation-threshold 0.95 \
-  --test-fraction 0.5
+walrus-tusk plot-latent-projection $RUN/latents/demo.npz \
+  --output-dir $RUN/latent_plots \
+  --physical-column diffusivity_mean \
+  --no-umap
 
-walrus-tusk plot-latent-velocity \
-  examples/demo/outputs/demo/latents/demo_step10_full.npz \
-  --output examples/demo/outputs/demo/latent_velocity/demo_step10_velocity.png \
-  --max-trajectories 2 \
-  --initiation-column damage_max \
-  --initiation-threshold 0.95
+walrus-tusk plot-latent-teacher-drift $RUN/latents/demo.npz \
+  --output-dir $RUN/latent_drift
 ```
+
+In `latent_pca_diffusivity_mean.pdf`, the faster-diffusing trajectory travels
+farther through latent space than the slower one.

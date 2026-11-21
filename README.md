@@ -33,11 +33,15 @@ pretrained checkpoints.
 
 ## Quickstart
 
-Run the laptop-friendly smoke test on the bundled data:
+Generate the small heat-diffusion demo dataset and check that the pipeline is
+wired up (seconds on a laptop, no checkpoint download needed):
 
 ```bash
-walrus-tusk finetune --config examples/generic/experiment_config.yaml --dry-run
+python examples/demo/make_demo_data.py
+walrus-tusk finetune --config examples/demo/config.yaml --dry-run
 ```
+
+`examples/demo/main.sh` runs the full demo training on CPU.
 
 Fine-tune, roll out, and analyze latents:
 

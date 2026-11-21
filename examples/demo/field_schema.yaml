@@ -1,0 +1,9 @@
+# Field schema for the heat-diffusion demo data (examples/demo/make_demo_data.py).
+# `temperature` already exists in Walrus's field map; `diffusivity` is appended.
+schema_version: 1
+appended_fields:
+  diffusivity: 67
+variable_field_names:
+  - temperature
+constant_field_names:
+  - diffusivity

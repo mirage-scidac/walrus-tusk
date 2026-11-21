@@ -19,6 +19,10 @@ fi
 eval "$(conda shell.bash hook)"
 conda activate "${CONDA_ENV_NAME}"
 
+if [ ! -d "${SCRIPT_DIR}/data/heat_diffusion_demo" ]; then
+  python "${SCRIPT_DIR}/make_demo_data.py"
+fi
+
 walrus-tusk finetune \
   --config "${CONFIG_PATH}" \
   "$@"

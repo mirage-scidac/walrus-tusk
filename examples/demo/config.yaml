@@ -5,10 +5,10 @@ experiment:
   output_dir: ./examples/demo/outputs
 
 dataset:
-  dataset_id: phase_field_steel_horizontal_v1
-  local_cache_dir: tests/data
+  dataset_id: heat_diffusion_demo
+  local_cache_dir: examples/demo/data   # created by examples/demo/make_demo_data.py
   channel_metadata:
-    schema_path: examples/generic/field_schema.yaml
+    schema_path: examples/demo/field_schema.yaml
     variable_field_names: null
     constant_field_names: null
 
@@ -41,6 +41,6 @@ pipeline:
   run_post_train_rollout: false
   generate_rollout_visuals_after_train: false
   rollout_visualization_format: mp4
-  visualization_field: damage
+  visualization_field: temperature
 
 walrus_overrides: {}

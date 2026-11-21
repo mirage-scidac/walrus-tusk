@@ -28,12 +28,19 @@ Run the finetune orchestration (specialization packages commonly call into these
 walrus-tusk finetune --config path/to/experiment.yaml
 ```
 
-Run the bundled laptop-friendly smoke test against the repository's small cache
-under `tests/data`:
+Run the laptop-friendly demo on a small generated heat-diffusion dataset. The
+first command writes the data to `examples/demo/data/`; `--dry-run` checks the
+rendered config and data without training:
 
 ```bash
-walrus-tusk finetune --config examples/generic/experiment_config.yaml --dry-run
+python examples/demo/make_demo_data.py
+walrus-tusk finetune --config examples/demo/config.yaml --dry-run
+examples/demo/main.sh   # full demo training (tiny model, CPU)
 ```
+
+`examples/generic/experiment_config.yaml` is the template for fine-tuning the
+pretrained Walrus checkpoint on your own converted dataset; it needs
+`checkpoints/walrus.pt` (see [installation.md](installation.md#pretrained-checkpoints)).
 
 ## Continuing training from a checkpoint
 

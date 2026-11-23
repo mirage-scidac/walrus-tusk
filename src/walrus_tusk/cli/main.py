@@ -18,6 +18,7 @@ from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
+from walrus_tusk.core.checkpoints import merge_checkpoint
 from walrus_tusk.core.clean_rollout import clean_rollout
 from walrus_tusk.core.well_rollout import run_well_rollout
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
@@ -262,6 +263,21 @@ def build_parser() -> argparse.ArgumentParser:
     video_parser.add_argument("--fps", type=float, default=3.0)
     video_parser.add_argument("--speed", type=float, default=1.0)
     video_parser.set_defaults(handler=_handle_render_rollout_video)
+
+    merge_parser = subparsers.add_parser(
+        "merge-checkpoint",
+        help="Merge a Walrus checkpoint (DCP shards or full_checkpoint.pt) into one .pt file",
+        description=(
+            "Copy a checkpoint's model weights, as stored, into a single .pt file "
+            "({'app': {'model': ...}}); optimizer state is dropped. DCP shards are read strictly. "
+            "Writes <output>.json with the source, epoch, weight count and sha256. The result "
+            "loads (strictly) wherever a checkpoint path is accepted, e.g. clean_rollout."
+        ),
+    )
+    merge_parser.add_argument("--checkpoint-path", required=True, help="Checkpoint directory (e.g. .../checkpoints/step_280)")
+    merge_parser.add_argument("--output", required=True, help="Output .pt file")
+    merge_parser.add_argument("--overwrite", action="store_true")
+    merge_parser.set_defaults(handler=_handle_merge_checkpoint)
 
     export_parser = subparsers.add_parser("export-model", help="Export a portable model bundle")
     export_parser.add_argument("--checkpoint-path", required=True)
@@ -593,6 +609,13 @@ def _handle_render_rollout_video(args: argparse.Namespace) -> None:
     print(f"rollout_video_path: {rendered}")
     if args.image_output_dir:
         print(f"rollout_image_dir: {Path(args.image_output_dir)}")
+
+
+def _handle_merge_checkpoint(args: argparse.Namespace) -> None:
+    info = merge_checkpoint(args.checkpoint_path, args.output, overwrite=args.overwrite)
+    print("Checkpoint merged")
+    for key in ("source_checkpoint", "source_kind", "epoch", "num_weights", "num_parameters", "output", "sha256"):
+        print(f"{key}: {info[key]}")
 
 
 def _handle_export_model(args: argparse.Namespace) -> None:

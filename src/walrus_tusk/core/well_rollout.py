@@ -7,13 +7,16 @@ Walrus does the work; this module wires it together without a Trainer:
   arguments and that datamodule class's own defaults), one dataset per trajectory file. It also
   builds the field-to-index map and the per-sample ``field_indices``, as in training;
 * model: ``hydra.utils.instantiate(cfg.model)`` with ``n_states = max(field map) + 1`` (as
-  ``walrus.train``) and ``walrus.trainer.checkpoints.CheckPointLoader``;
+  ``walrus.train``); weights loaded strictly (``walrus_tusk.core.checkpoints``) from a DCP
+  directory (via Walrus' ``CheckPointLoader``), a ``full_checkpoint.pt`` or a merged ``.pt``;
 * normalization: the run's ``trainer.revin``;
 * loop: ``walrus.trainer.Trainer.rollout_model(..., train=False)``, inside autocast with the
   run's ``enable_amp`` / ``amp_type`` as in ``Trainer.validation_loop``; TF32 matmuls.
 
-Constants listed in the effective config that the loader does not provide were not seen in
-training either; they are skipped and recorded. ``null`` trainer settings in the effective
+Fields: variable fields must match the config exactly; a constant in a file but not in the config
+is an error. Constants listed in the config that the loader does not provide are skipped with a
+warning; one that the training data provides but a rollout file lacks is an error (checked
+against the first training file when it is readable, otherwise a warning says it was not). ``null`` trainer settings in the effective
 config mean Walrus' defaults (Walrus never received them).
 
 Adapted from ``walrus-st`` (``src/walrus_st/cli/clean_rollout.py``, version of 2026-09-14).
@@ -29,7 +32,6 @@ walrus-tusk additions:
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import platform
 import random
@@ -39,6 +41,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import time
+import warnings
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -50,7 +53,12 @@ from the_well.data.utils import flatten_field_names
 
 from walrus.data.inflated_dataset import BatchInflatedWellDataset
 from walrus.data.well_to_multi_transformer import ChannelsFirstWithTimeFormatter
-from walrus.trainer.checkpoints import CheckPointLoader
+from walrus_tusk.core.checkpoints import (
+    checkpoint_fingerprint,
+    load_model_weights,
+    resolve_checkpoint,
+    sha256_file,
+)
 
 HDF5_SUFFIXES = {".h5", ".hdf5"}
 # Stand-in for "no cap": the_well yields min(T - input frames, max_rollout_steps) output frames.
@@ -71,6 +79,8 @@ class CleanRolloutPlan:
     constant_field_names: tuple[str, ...]
     first_dataset: BatchInflatedWellDataset
     num_rollout_steps: int | None
+    training_reference: Path
+    training_constants: list[str] | None  # None: training data unreadable, not checked
 
 
 @dataclass(frozen=True)
@@ -82,6 +92,11 @@ class SampleArtifacts:
 
 def _log(message: str) -> None:
     print(f"[well-rollout] {message}", flush=True)
+
+
+def _warn(message: str) -> None:
+    _log(f"WARNING: {message}")
+    warnings.warn(message, RuntimeWarning, stacklevel=2)
 
 
 def _mapping(value: Any, *, name: str) -> dict[str, Any]:
@@ -125,28 +140,9 @@ def _hdf5_files(source: Path) -> tuple[Path, ...]:
     )
 
 
-def _checkpoint_dir(path: Path) -> Path:
-    resolved = path.expanduser().resolve()
-    if resolved.is_dir():
-        return resolved
-    if resolved.name == "full_checkpoint.pt":
-        return resolved.parent
-    raise ValueError(
-        "checkpoint_path must be a Walrus checkpoint directory or full_checkpoint.pt: "
-        f"{resolved}"
-    )
-
-
-def _validate_checkpoint(path: Path) -> None:
-    if not (path / "metadata.pt").is_file():
-        raise FileNotFoundError(f"Checkpoint is missing metadata.pt: {path}")
-    if not (path / "full_checkpoint.pt").is_file() and not (path / ".metadata").is_file():
-        raise FileNotFoundError(
-            f"Checkpoint must contain full_checkpoint.pt or DCP .metadata: {path}"
-        )
-
-
 def _default_output_path(checkpoint_path: Path) -> Path:
+    if checkpoint_path.is_file():  # merged .pt
+        return checkpoint_path.parent / checkpoint_path.stem
     if checkpoint_path.parent.name == "checkpoints":
         return checkpoint_path.parent.parent / checkpoint_path.name
     return checkpoint_path.parent / checkpoint_path.name
@@ -206,6 +202,36 @@ def _rollout_val_dataset_kws(dataset_kws: Any, dataset_id: str) -> dict[str, Any
     return rollout_val.get(dataset_id)
 
 
+def _dataset_info(params: dict[str, Any], dataset_id: str) -> dict[str, Any]:
+    well_dataset_info = _mapping(params.get("well_dataset_info"), name="well_dataset_info")
+    if dataset_id in well_dataset_info:
+        return _mapping(well_dataset_info[dataset_id], name=f"well_dataset_info.{dataset_id}")
+    if len(well_dataset_info) == 1:
+        return _mapping(next(iter(well_dataset_info.values())), name="well_dataset_info entry")
+    return {}
+
+
+def _training_split_dir(cfg: DictConfig, dataset_id: str) -> Path:
+    """Where Walrus reads the training split (the_well: ``<path>/data/train``)."""
+    params = _datamodule_parameters(cfg)
+    path = _dataset_info(params, dataset_id).get("path")
+    if path:
+        return Path(str(path)) / "data" / "train"
+    base = params.get("well_base_path") or cfg.get("data", {}).get("well_base_path") or ""
+    return Path(str(base)) / dataset_id / "data" / "train"
+
+
+def _training_constants(cfg: DictConfig, dataset_id: str) -> tuple[Path, list[str] | None]:
+    """Constants the loader provides for the first training file (None if unreadable)."""
+    train_dir = _training_split_dir(cfg, dataset_id)
+    try:
+        first = _hdf5_files(train_dir)[0]
+        dataset = _build_dataset(cfg=cfg, dataset_id=dataset_id, hdf5_path=first, num_rollout_steps=1)
+    except (OSError, ValueError, AssertionError):
+        return train_dir, None
+    return first, _constant_names(_inner(dataset).original_metadata)
+
+
 def _build_dataset(
     *,
     cfg: DictConfig,
@@ -224,13 +250,7 @@ def _build_dataset(
     from walrus.data.multidataset import MixedWellDataset
 
     params = _datamodule_parameters(cfg)
-    well_dataset_info = _mapping(params.get("well_dataset_info"), name="well_dataset_info")
-    if dataset_id in well_dataset_info:
-        info = _mapping(well_dataset_info[dataset_id], name=f"well_dataset_info.{dataset_id}")
-    elif len(well_dataset_info) == 1:
-        info = _mapping(next(iter(well_dataset_info.values())), name="well_dataset_info entry")
-    else:
-        info = {}
+    info = _dataset_info(params, dataset_id)
     info.update(
         {
             "path": str(hdf5_path.parent),
@@ -321,6 +341,20 @@ def _validate_field_contract(
         )
 
 
+def _check_against_training(
+    dataset: Any, training_constants: list[str] | None, *, trajectory: Path
+) -> None:
+    if training_constants is None:
+        return
+    provided = set(_constant_names(_inner(dataset).original_metadata))
+    lacking = [name for name in training_constants if name not in provided]
+    if lacking:
+        raise ValueError(
+            f"{trajectory.name} lacks constant fields {lacking} that the training data provides; "
+            "the model was trained with them"
+        )
+
+
 def _unloaded_constants(dataset: Any, constant_field_names: tuple[str, ...]) -> list[str]:
     """Configured constants the training data loader does not provide (and training never saw)."""
     loaded = set(_constant_names(_inner(dataset).original_metadata))
@@ -337,8 +371,7 @@ def _prepare_plan(
 ) -> CleanRolloutPlan:
     if num_rollout_steps is not None and num_rollout_steps < 1:
         raise ValueError("num_rollout_steps must be positive (or None for full trajectories)")
-    checkpoint = _checkpoint_dir(Path(checkpoint_path))
-    _validate_checkpoint(checkpoint)
+    checkpoint, _ = resolve_checkpoint(checkpoint_path)
     effective_config = Path(effective_config_path).expanduser().resolve()
     if not effective_config.is_file():
         raise FileNotFoundError(f"Effective config not found: {effective_config}")
@@ -363,6 +396,8 @@ def _prepare_plan(
         num_rollout_steps=num_rollout_steps,
     )
     _validate_field_contract(first_dataset, variable_field_names, constant_field_names)
+    training_reference, training_constants = _training_constants(cfg, dataset_id)
+    _check_against_training(first_dataset, training_constants, trajectory=files[0])
     resolved_output = (
         Path(output_path).expanduser().resolve()
         if output_path is not None
@@ -382,6 +417,8 @@ def _prepare_plan(
         constant_field_names=constant_field_names,
         first_dataset=first_dataset,
         num_rollout_steps=num_rollout_steps,
+        training_reference=training_reference,
+        training_constants=training_constants,
     )
 
 
@@ -401,17 +438,7 @@ def _load_model(plan: CleanRolloutPlan, device: torch.device) -> torch.nn.Module
     if hasattr(plan.cfg, "finetuning_mods") and hasattr(model, "add_ft_options"):
         model.add_ft_options(plan.cfg.finetuning_mods)
 
-    full_checkpoint = plan.checkpoint_path / "full_checkpoint.pt"
-    if full_checkpoint.is_file():
-        payload = torch.load(full_checkpoint, map_location="cpu", weights_only=False)
-        model.load_state_dict(payload["app"]["model"], strict=True)
-    else:
-        loader = CheckPointLoader(
-            save_dir=plan.checkpoint_path.parent,
-            load_checkpoint_path=plan.checkpoint_path,
-            prioritize_resume=False,
-        )
-        loader.load(model, optimizer=None, local=False)
+    load_model_weights(model, plan.checkpoint_path)  # strict for every checkpoint kind
     model.to(device)
     model.eval()
     return model
@@ -525,7 +552,7 @@ def _amp_dtype(cfg: DictConfig) -> torch.dtype:
 
 
 def _checkpoint_label(checkpoint_path: Path) -> str:
-    return checkpoint_path.name
+    return checkpoint_path.stem if checkpoint_path.is_file() else checkpoint_path.name
 
 
 def _print_plan(plan: CleanRolloutPlan) -> None:
@@ -541,10 +568,21 @@ def _print_plan(plan: CleanRolloutPlan) -> None:
     )
     unloaded = _unloaded_constants(plan.first_dataset, plan.constant_field_names)
     if unloaded:
-        _log(
-            f"note: configured constants {unloaded} are not provided by the training data loader "
-            "(not in t0_fields); training and this rollout run without them"
+        _warn(
+            f"configured constants {unloaded} are not provided by the data loader (not in "
+            "t0_fields); " + (
+                "the training data lacks them too, so training ran without them"
+                if plan.training_constants is not None
+                else "training probably ran without them too (not verified)"
+            )
         )
+    if plan.training_constants is None:
+        _warn(
+            f"training data not readable at {plan.training_reference}; constant fields were "
+            "checked against the config only"
+        )
+    else:
+        _log(f"constants checked against training file {plan.training_reference}")
     _log(
         f"first_file={plan.files[0].name}; input_frames={_inner(plan.first_dataset).n_steps_input}; "
         f"rollout_frames={first_frames}"
@@ -587,14 +625,6 @@ def _package_info(module: Any) -> dict[str, Any]:
         "path": str(path),
         "git_commit": _git_commit(path),
     }
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _environment_info() -> dict[str, Any]:
@@ -712,8 +742,10 @@ def run_well_rollout(
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "checkpoint_path": str(plan.checkpoint_path),
         "checkpoint_label": checkpoint_label,
+        "checkpoint": checkpoint_fingerprint(plan.checkpoint_path),
+        "weights_loaded_strict": True,
         "effective_config_path": str(plan.effective_config_path),
-        "effective_config_sha256": _sha256(plan.effective_config_path),
+        "effective_config_sha256": sha256_file(plan.effective_config_path),
         "dataset_path": str(plan.dataset_path),
         "num_trajectories_total": len(plan.files),
         "shard_index": shard_index,
@@ -723,6 +755,10 @@ def run_well_rollout(
         "variable_field_names": list(plan.variable_field_names),
         "constant_field_names": list(plan.constant_field_names),
         "configured_constants_not_loaded": _unloaded_constants(plan.first_dataset, plan.constant_field_names),
+        "training_constants_checked_against": (
+            str(plan.training_reference) if plan.training_constants is not None else None
+        ),
+        "training_constants": plan.training_constants,
         "model_states": max(plan.field_to_index_map.values()) + 1,
         "prediction_type": prediction_type,
         "revin": str(plan.cfg.trainer.revin.get("_target_")),
@@ -780,6 +816,7 @@ def run_well_rollout(
             )
         )
         _validate_field_contract(dataset, plan.variable_field_names, plan.constant_field_names)
+        _check_against_training(dataset, plan.training_constants, trajectory=hdf5_path)
         batch = _sample_batch(dataset)
         rollout_frames = int(batch["output_fields"].shape[1])
         _log(f"sample {sample_index} ({hdf5_path.name}): {rollout_frames} rollout frames, seed {sample_seed}")

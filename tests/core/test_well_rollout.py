@@ -21,7 +21,7 @@ N_INPUT = 3
 GRID = 8
 
 
-def _write_well_file(path: Path, n_frames: int, *, seed: int) -> np.ndarray:
+def _write_well_file(path: Path, n_frames: int, *, seed: int, with_density: bool = True) -> np.ndarray:
     """One-trajectory 2D Well file: variable ``damage``; constant ``density`` in t0_fields;
     scalar ``g_c`` only as a root attribute (not loaded by the_well)."""
     rng = np.random.default_rng(seed)
@@ -47,11 +47,12 @@ def _write_well_file(path: Path, n_frames: int, *, seed: int) -> np.ndarray:
         scalars = h.create_group("scalars")
         scalars.attrs["field_names"] = []
         t0 = h.create_group("t0_fields")
-        t0.attrs["field_names"] = ["damage", "density"]
+        t0.attrs["field_names"] = ["damage", "density"] if with_density else ["damage"]
         dd = t0.create_dataset("damage", data=damage)
         dd.attrs.update({"dim_varying": [True, True], "sample_varying": True, "time_varying": True})
-        dens = t0.create_dataset("density", data=np.full((GRID, GRID), 1.5, dtype=np.float32))
-        dens.attrs.update({"dim_varying": [True, True], "sample_varying": False, "time_varying": False})
+        if with_density:
+            dens = t0.create_dataset("density", data=np.full((GRID, GRID), 1.5, dtype=np.float32))
+            dens.attrs.update({"dim_varying": [True, True], "sample_varying": False, "time_varying": False})
         for group in ("t1_fields", "t2_fields"):
             h.create_group(group).attrs["field_names"] = []
     return damage
@@ -61,6 +62,10 @@ def _write_well_file(path: Path, n_frames: int, *, seed: int) -> np.ndarray:
 def run(tmp_path: Path) -> dict:
     valid = tmp_path / "data" / "valid"
     valid.mkdir(parents=True)
+    # Training split where Walrus looks for it: <well_dataset_info path>/data/train.
+    train = tmp_path / "data" / "data" / "train"
+    train.mkdir(parents=True)
+    _write_well_file(train / "sample_0000000.hdf5", 10, seed=9)
     truth = {
         "sample_0000000.hdf5": _write_well_file(valid / "sample_0000000.hdf5", 12, seed=0),
         "sample_0000001.hdf5": _write_well_file(valid / "sample_0000001.hdf5", 9, seed=1),
@@ -95,7 +100,7 @@ def run(tmp_path: Path) -> dict:
     checkpoint.mkdir(parents=True)
     torch.save({"epoch": 5}, checkpoint / "metadata.pt")
     torch.save({"app": {"model": {}}}, checkpoint / "full_checkpoint.pt")
-    return {"valid": valid, "config": config_path, "checkpoint": checkpoint, "truth": truth, "root": tmp_path}
+    return {"valid": valid, "train": train, "config": config_path, "checkpoint": checkpoint, "truth": truth, "root": tmp_path}
 
 
 class ZeroDeltaModel(nn.Module):
@@ -242,3 +247,42 @@ def test_precision_option(run, model, tmp_path):
     assert fp32["config_amp"] == {"enable_amp": True, "amp_type": "bfloat16"}
     with pytest.raises(ValueError, match="precision"):
         _rollout(run, tmp_path / "c", precision="fp64")
+
+
+def test_constants_checked_against_training(run, model, tmp_path):
+    with pytest.warns(RuntimeWarning, match="training data lacks them too"):
+        result = _rollout(run, tmp_path / "out")
+    manifest = json.loads(Path(result["manifest_path"]).read_text())
+    assert manifest["training_constants"] == ["density"]
+    assert manifest["training_constants_checked_against"].endswith("train/sample_0000000.hdf5")
+    assert manifest["weights_loaded_strict"] is True
+    assert manifest["checkpoint"]["kind"] == "full"
+
+
+def test_constant_in_training_but_missing_from_rollout_file_is_an_error(run, model):
+    _write_well_file(run["valid"] / "sample_0000001.hdf5", 9, seed=1, with_density=False)
+    with pytest.raises(ValueError, match=r"lacks constant fields \['density'\]"):
+        _rollout(run, run["root"] / "out")
+
+
+def test_unreadable_training_data_warns(run, model, tmp_path):
+    for path in run["train"].iterdir():
+        path.unlink()
+    run["train"].rmdir()
+    with pytest.warns(RuntimeWarning, match="training data not readable"):
+        result = _rollout(run, tmp_path / "out", dry_run=True)
+    assert result["dry_run"]
+
+
+def test_merged_checkpoint_file_is_accepted(run, model, tmp_path):
+    merged = tmp_path / "weights" / "model_step_5.pt"
+    merged.parent.mkdir()
+    torch.save({"app": {"model": {}}}, merged)
+    result = wr.run_well_rollout(
+        checkpoint_path=merged, effective_config_path=run["config"], dataset_path=run["valid"],
+        device="cpu",
+    )
+    assert Path(result["output_path"]) == tmp_path / "weights" / "model_step_5"
+    assert (Path(result["output_path"]) / "ypred_model_step_5_sample_0000.npy").is_file()
+    manifest = json.loads(Path(result["manifest_path"]).read_text())
+    assert manifest["checkpoint"]["kind"] == "merged"

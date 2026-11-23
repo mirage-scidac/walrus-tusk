@@ -11,7 +11,6 @@ from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
 from walrus.data.well_to_multi_transformer import ChannelsFirstWithTimeFormatter
-from walrus.trainer.checkpoints import CheckPointLoader
 
 from walrus_tusk.core.dataset import FieldDatasetMetadata
 from walrus_tusk.core.dataset_selector import PredictionSample
@@ -19,7 +18,11 @@ from walrus_tusk.core.artifacts import (
     find_manifest,
     resolve_manifest_artifact_path,
 )
-from walrus_tusk.core.checkpoints import normalize_checkpoint_path, validate_checkpoint_dir
+from walrus_tusk.core.checkpoints import (
+    load_model_weights,
+    normalize_checkpoint_path,
+    validate_checkpoint_dir,
+)
 from walrus_tusk.core.rollout import RolloutResult, resolve_return_fields
 
 
@@ -436,17 +439,7 @@ class WalrusPredictor:
         checkpoint_path: Path,
         manifest: dict[str, Any],
     ) -> None:
-        full_checkpoint = checkpoint_path / "full_checkpoint.pt"
-        if full_checkpoint.exists():
-            payload = torch.load(full_checkpoint, map_location="cpu", weights_only=False)
-            model.load_state_dict(payload["app"]["model"], strict=True)
-            return
-        checkpointer = CheckPointLoader(
-            save_dir=checkpoint_path.parent,
-            load_checkpoint_path=checkpoint_path,
-            prioritize_resume=False,
-        )
-        checkpointer.load(model, optimizer=None, local=False)
+        load_model_weights(model, checkpoint_path)  # strict for every checkpoint kind
 
     def _metadata_from_inputs(
         self,

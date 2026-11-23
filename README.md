@@ -82,3 +82,5 @@ Polymathic AI).
 The authors of this work are supported by the U.S. Department of Energy, Office of Science, Office of Advanced Scientific Computing Research and Office of Basic Energy Sciences, Scientific Discovery through Advanced Computing (SciDAC) program under the MIRAGE project, award DE-SCL0000066.
 
 This research used resources of the National Energy Research Scientific Computing Center (NERSC), a Department of Energy User Facility using NERSC award BES-ERCAP0035465.
+
+AI-assisted large language models (Claude and Claude Code, Anthropic; Codex, OpenAI) were used throughout the development of this code. 

@@ -54,43 +54,61 @@ walrus-tusk render-rollout-video \
   --image-output-dir outputs/run/viz/<dataset>/<field>_frames
 ```
 
-## Experimental direct inference with `clean_rollout`
+## Direct inference with `clean_rollout`
 
-> [!WARNING]
-> `clean_rollout` is still under development and testing. Use the existing
-> `rollout` command as the fallback for walrus-style validation.
+`clean_rollout` loads a trained checkpoint once and runs autoregressive inference without the
+Walrus training loop, over one HDF5 trajectory or a directory of them.
 
-`clean_rollout` loads a trained model once and runs direct autoregressive
-inference without entering the Walrus training or validation loop. It accepts
-either one HDF5 trajectory or a directory of trajectories, limits each rollout
-to the available ground-truth frames, writes checkpoint- and sample-labelled
-`ypred`/`yref` NumPy files, renders an MP4 comparison, and reports timing for
-model loading and each processing phase.
+For The Well-format data (the default, no `--layout-path`) it is training-faithful:
 
-Run with the default output location and automatic device selection:
-
-```bash
-walrus-tusk clean_rollout \
-  --checkpoint-path /path/to/run/checkpoints/step_<number> \
-  --effective-config-path /path/to/run/effective_config.yaml \
-  --dataset-path /path/to/trajectory_or_directory \
-  --num-rollout-steps 100
-```
-
-Specify an output directory and device explicitly:
+- each trajectory is loaded with Walrus' `MixedWellDataset`, built exactly as Walrus'
+  datamodule builds its rollout-validation datasets (one dataset per file, because full-trajectory
+  mode otherwise cuts every trajectory to the shortest one), so variable fields, constant fields
+  and field-embedding slots match training. Constants
+  listed in the effective config that the loader does not provide (for example scalars stored
+  only as HDF5 root attributes) were not seen in training either; they are skipped and recorded
+  in the manifest;
+- the loop is Walrus' own `Trainer.rollout_model(..., train=False)` (RevIN statistics
+  recomputed every step, `delta` or `full` prediction), inside autocast with the run's
+  `trainer.amp_type` as in `Trainer.validation_loop`, with TF32 matmuls;
+  `null` trainer settings in the effective config fall back to Walrus' defaults;
+- trajectories are rolled out to their end unless `--num-rollout-steps` caps them;
+- each trajectory is seeded from `--seed` and its file name, so stochastic layers (Walrus'
+  patch jitter) do not depend on trajectory order, sharding or resumption.
 
 ```bash
 walrus-tusk clean_rollout \
   --checkpoint-path /path/to/run/checkpoints/step_<number> \
   --effective-config-path /path/to/run/effective_config.yaml \
-  --dataset-path /path/to/trajectory_or_directory \
-  --num-rollout-steps 100 \
-  --output-path /path/to/rollout_output \
-  --device cuda
+  --dataset-path /path/to/data/valid \
+  --output-path /path/to/rollout_output
 ```
 
-When `--output-path` is omitted, outputs are written beside the checkpoint run
-under `rollout_<timestamp>/`.
+Outputs, per trajectory `NNNN` (index in the sorted file list):
+`ypred_<checkpoint>_sample_NNNN.npy` and `yref_<checkpoint>_sample_NNNN.npy`, float32 arrays
+of shape `(1, T_out, *spatial, fields)`, and one `rollout_manifest.json` (software versions and
+commits, config hash, settings, seeds, per-trajectory lengths and timing).
+
+Options:
+
+| Option | Effect |
+|---|---|
+| `--num-rollout-steps N` | cap each rollout at N steps (default: full trajectory) |
+| `--shard-index i --num-shards n` | process trajectories with index `% n == i`; run one process per GPU; each shard writes `rollout_manifest_shard<i>of<n>.json` |
+| `--skip-existing` | resume: skip trajectories whose outputs exist |
+| `--seed S` | base seed (default 0) |
+| `--precision P` | `config` (default: autocast as trained, `trainer.amp_type`), `fp32` (no autocast; TF32 matmuls), `bf16`, `fp16`. On A100 a bf16-trained Walrus checkpoint ran ~5x faster in `fp32` (0.66 vs 3.46 s/step) with predictions differing by ~1e-4 |
+| `--video [--visualization-field F]` | also render an MP4 comparison per trajectory |
+| `--dry-run` | check paths, config and field layout without loading the model |
+| `--device` | `auto` (default), `cpu`, `cuda`, `cuda:1`, ... |
+
+When `--output-path` is omitted, outputs go beside the run, in a directory named after the
+checkpoint (e.g. `<run>/step_280/`).
+
+Custom HDF5 layouts (`--layout-path`) use the generic `DatasetSelector` reader and always
+render a video; `--input-steps` applies only there.
+
+The Well rollout was adapted from `walrus-st`'s `clean_rollout` (2026-09-14).
 
 ## Exporting a model
 

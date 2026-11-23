@@ -19,6 +19,7 @@ from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
 from walrus_tusk.core.clean_rollout import clean_rollout
+from walrus_tusk.core.well_rollout import run_well_rollout
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
 from walrus_tusk.core.latent_extraction import extract_latents
 from walrus_tusk.core.predictor import export_model_bundle
@@ -62,6 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
     clean_rollout_parser = subparsers.add_parser(
         "clean_rollout",
         help="Run direct checkpoint inference without the Walrus train loop",
+        description=(
+            "Autoregressive rollout of a trained checkpoint over one trajectory or a directory. "
+            "The Well-format data (no --layout-path) is loaded with Walrus' training dataset "
+            "class, so fields, constants and embedding slots match training; autocast follows "
+            "trainer.amp_type. Custom HDF5 layouts (--layout-path) use the generic reader."
+        ),
     )
     clean_rollout_parser.add_argument(
         "--checkpoint-path", "--checkpoint_path", dest="checkpoint_path", required=True
@@ -81,7 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--num_rollout_steps",
         dest="num_rollout_steps",
         type=int,
-        default=100,
+        default=None,
+        help="Cap on rollout steps per trajectory (default: roll out to the trajectory end).",
     )
     clean_rollout_parser.add_argument(
         "--input-steps", "--input_steps", dest="input_steps", type=int, default=None
@@ -99,6 +107,35 @@ def build_parser() -> argparse.ArgumentParser:
         dest="visualization_field",
         default=None,
         help="Predicted field to render. Defaults to the first variable field.",
+    )
+    clean_rollout_parser.add_argument(
+        "--video", action="store_true",
+        help="Render an MP4 comparison per trajectory (always on for --layout-path).",
+    )
+    clean_rollout_parser.add_argument(
+        "--seed", type=int, default=0,
+        help="Base seed; each trajectory is seeded from it and its file name (Well data).",
+    )
+    clean_rollout_parser.add_argument(
+        "--shard-index", type=int, default=0,
+        help="This process's shard (trajectories with index %% num-shards == shard-index).",
+    )
+    clean_rollout_parser.add_argument("--num-shards", type=int, default=1)
+    clean_rollout_parser.add_argument(
+        "--skip-existing", action="store_true",
+        help="Skip trajectories whose ypred/yref files already exist (resume).",
+    )
+    clean_rollout_parser.add_argument(
+        "--precision", choices=["config", "fp32", "bf16", "fp16"], default="config",
+        help=(
+            "Autocast for Well data: 'config' follows the run's trainer.enable_amp/amp_type "
+            "(as trained); 'fp32' disables autocast (TF32 matmuls), much faster on A100 for "
+            "bf16-trained Walrus checkpoints."
+        ),
+    )
+    clean_rollout_parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Validate paths, config and field layout without loading the model (Well data).",
     )
     clean_rollout_parser.set_defaults(handler=_handle_clean_rollout)
 
@@ -393,11 +430,42 @@ def _handle_rollout(args: argparse.Namespace) -> None:
 
 
 def _handle_clean_rollout(args: argparse.Namespace) -> None:
+    if args.layout_path is None:
+        if args.input_steps is not None:
+            raise SystemExit(
+                "--input-steps applies only with --layout-path; Well data uses the effective "
+                "config's n_steps_input"
+            )
+        result = run_well_rollout(
+            checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
+            effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
+            dataset_path=Path(args.dataset_path).expanduser().resolve(),
+            num_rollout_steps=args.num_rollout_steps,
+            output_path=(
+                Path(args.output_path).expanduser().resolve() if args.output_path is not None else None
+            ),
+            device=args.device,
+            seed=args.seed,
+            shard_index=args.shard_index,
+            num_shards=args.num_shards,
+            skip_existing=args.skip_existing,
+            generate_visualization=args.video,
+            visualization_field=args.visualization_field,
+            dry_run=args.dry_run,
+            precision=args.precision,
+        )
+        print("Clean rollout dry-run complete" if args.dry_run else "Clean rollout complete")
+        print(f"output_path: {result['output_path']}")
+        if not args.dry_run:
+            print(f"manifest: {result['manifest_path']}")
+        return
+    if args.dry_run or args.num_shards != 1 or args.skip_existing or args.precision != "config":
+        raise SystemExit("--dry-run, --num-shards, --skip-existing and --precision require Well-format data")
     result = clean_rollout(
         checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
         effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
         dataset_path=Path(args.dataset_path).expanduser().resolve(),
-        num_rollout_steps=args.num_rollout_steps,
+        num_rollout_steps=args.num_rollout_steps if args.num_rollout_steps is not None else 10**9,
         input_steps=args.input_steps,
         output_path=(
             Path(args.output_path).expanduser().resolve()

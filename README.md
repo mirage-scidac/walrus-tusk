@@ -78,6 +78,7 @@ Walrus configuration in `src/walrus_tusk/core/configs/base/` is adapted from
 [Walrus](https://github.com/PolymathicAI/walrus) (MIT License, Copyright (c) 2024
 Polymathic AI).
 
----
+## Acknowledgements
+The authors of this work are supported by the U.S. Department of Energy, Office of Science, Office of Advanced Scientific Computing Research and Office of Basic Energy Sciences, Scientific Discovery through Advanced Computing (SciDAC) program under the MIRAGE project, award DE-SCL0000066.
 
-This README focuses on the adapter responsibilities and general developer guidance. Domain-specific usage and examples live in the corresponding specialization repositories.
+This research used resources of the National Energy Research Scientific Computing Center (NERSC), a Department of Energy User Facility using NERSC award BES-ERCAP0035465.

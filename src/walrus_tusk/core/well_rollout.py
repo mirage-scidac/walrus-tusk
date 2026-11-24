@@ -43,7 +43,7 @@ from pathlib import Path
 import time
 import warnings
 from datetime import datetime, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from hydra.utils import instantiate
 import numpy as np
@@ -840,6 +840,57 @@ class WellInference:
         _seed_everything(trajectory.seed)
 
 
+def model_input_record(batch: dict[str, Any], field_to_index_map: dict[str, int]) -> dict[str, Any]:
+    """What the model actually receives for one trajectory, read from the Walrus batch.
+
+    Lists every input slot by field name (from ``field_indices`` and the run's field map),
+    which of them are padding (e.g. the zero ``u_z`` of a 2D vector field), and any constant
+    fields or scalars the loader supplied. Recorded per trajectory so that an input mismatch
+    (an extra constant channel, a missing slot) is visible in the manifest, not only in the code.
+    """
+    index_to_name = {int(index): name for name, index in field_to_index_map.items()}
+    indices = [int(i) for i in torch.as_tensor(batch["field_indices"]).flatten().tolist()]
+    names = [index_to_name.get(i, f"<unmapped index {i}>") for i in indices]
+    real = [bool(m) for m in torch.as_tensor(batch["padded_field_mask"]).flatten().tolist()]
+    metadata = batch.get("metadata")
+    constant_fields: list[str] = []
+    constant_scalars: list[str] = []
+    if metadata is not None:
+        for group in (getattr(metadata, "constant_field_names", None) or {}).values():
+            constant_fields.extend(str(name) for name in group)
+        constant_scalars = [str(name) for name in (getattr(metadata, "constant_scalar_names", None) or [])]
+    return {
+        "input_channels": int(batch["input_fields"].shape[-1]),
+        "input_fields": names,
+        "input_field_indices": indices,
+        "padded_input_fields": [name for name, keep in zip(names, real) if not keep],
+        "constant_input_fields": constant_fields,
+        "constant_input_scalars": constant_scalars,
+    }
+
+
+def first_step_mae(y_pred: torch.Tensor, y_ref: torch.Tensor, field_names: Sequence[str]) -> dict[str, float]:
+    """Mean absolute error of the first rollout frame, per output field (unpadded tensors).
+
+    The first frame is a one-step prediction from true inputs, so it should agree with the
+    training-time one-step / short-rollout validation error; a large mismatch flags an
+    evaluation-input problem before any rollout statistics are computed.
+    """
+    if y_pred.shape[-1] != len(field_names):
+        raise ValueError(f"{y_pred.shape[-1]} output channels but {len(field_names)} field names {list(field_names)}")
+    err = (y_pred[:, 0].float() - y_ref[:, 0].float()).abs()
+    return {name: float(err[..., i].mean()) for i, name in enumerate(field_names)}
+
+
+def _first_step_mae_or_error(y_pred: torch.Tensor, y_ref: torch.Tensor, field_names: Sequence[str]) -> dict[str, Any]:
+    """``first_step_mae`` for the manifest; a diagnostic must not abort a finished rollout."""
+    try:
+        return first_step_mae(y_pred, y_ref, field_names)
+    except Exception as exc:  # recorded and warned, outputs already saved
+        _warn(f"first-step MAE not computed: {exc}")
+        return {"error": str(exc)}
+
+
 def is_well_format(path: str | Path) -> bool:
     """True for The Well-format HDF5 files (a ``t0_fields`` group)."""
     import h5py
@@ -973,6 +1024,12 @@ def run_well_rollout(
             f"sample {sample_index} ({hdf5_path.name}): {trajectory.rollout_frames} rollout frames, "
             f"seed {trajectory.seed}"
         )
+        inputs = model_input_record(trajectory.batch, plan.field_to_index_map)
+        _log(
+            f"sample {sample_index} inputs: {inputs['input_channels']} channels {inputs['input_fields']}"
+            f" (padded {inputs['padded_input_fields']}; constant fields {inputs['constant_input_fields']},"
+            f" constant scalars {inputs['constant_input_scalars']})"
+        )
         engine.seed(trajectory)
         y_pred, y_ref = engine.rollout(trajectory.batch)
         y_pred = engine.unpad(y_pred, trajectory)
@@ -1001,6 +1058,8 @@ def run_well_rollout(
                 "trajectory_frames": trajectory.trajectory_frames,
                 "rollout_steps": int(y_pred.shape[1]),
                 "seconds": round(time.monotonic() - sample_start, 3),
+                "model_inputs": inputs,
+                "first_step_mae": _first_step_mae_or_error(y_pred, y_ref, plan.variable_field_names),
             }
         )
         manifest["samples"].append(record)

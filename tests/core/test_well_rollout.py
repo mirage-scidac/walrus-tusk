@@ -286,3 +286,34 @@ def test_merged_checkpoint_file_is_accepted(run, model, tmp_path):
     assert (Path(result["output_path"]) / "ypred_model_step_5_sample_0000.npy").is_file()
     manifest = json.loads(Path(result["manifest_path"]).read_text())
     assert manifest["checkpoint"]["kind"] == "merged"
+
+
+def test_model_input_record_names_slots_padding_and_constants():
+    from types import SimpleNamespace
+
+    batch = {
+        "input_fields": torch.zeros(1, 8, 4, 4, 1, 4),
+        "field_indices": torch.tensor([67, 80, 81, 83]),
+        "padded_field_mask": torch.tensor([True, True, True, False]),
+        "metadata": SimpleNamespace(constant_field_names={0: ["density"], 1: [], 2: []}, constant_scalar_names=[]),
+    }
+    record = wr.model_input_record(batch, {"damage": 67, "u_x": 80, "u_y": 81, "u_z": 83, "density": 28})
+    assert record["input_channels"] == 4
+    assert record["input_fields"] == ["damage", "u_x", "u_y", "u_z"]
+    assert record["padded_input_fields"] == ["u_z"]
+    assert record["constant_input_fields"] == ["density"]
+    unmapped = wr.model_input_record({**batch, "metadata": None}, {"damage": 67})
+    assert unmapped["input_fields"][1] == "<unmapped index 80>"
+    assert unmapped["constant_input_fields"] == []
+
+
+def test_first_step_mae_per_field_and_guarded_error():
+    pred = torch.zeros(1, 3, 4, 4, 2)
+    ref = torch.zeros(1, 3, 4, 4, 2)
+    ref[:, 0, ..., 0] = 0.5   # first frame, damage
+    ref[:, 1:, ..., 1] = 9.0  # later frames must not count
+    assert wr.first_step_mae(pred, ref, ["damage", "H"]) == {"damage": 0.5, "H": 0.0}
+    with pytest.raises(ValueError):
+        wr.first_step_mae(pred, ref, ["damage"])
+    with pytest.warns(RuntimeWarning):
+        assert "error" in wr._first_step_mae_or_error(pred, ref, ["damage"])

@@ -129,6 +129,57 @@ def test_unified_cli_extract_latents_can_exclude_teacher_forced(monkeypatch) -> 
     assert calls["resume"] is False
 
 
+def test_unified_cli_extract_all_latents_dispatches(monkeypatch) -> None:
+    """From Lohith Kanduku's uncommitted walrus-tusk test (2026-10), plus --precision."""
+    calls = {}
+
+    def fake_extract_all_latents(**kwargs):
+        calls.update(kwargs)
+        return {"output_dir": "all_latents", "num_trajectories": 1}
+
+    monkeypatch.setattr(cli_main, "extract_all_latents", fake_extract_all_latents)
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "extract-all-latents",
+            "--checkpoint-path",
+            "checkpoints/last",
+            "--effective-config-path",
+            "effective_config.yaml",
+            "--dataset-path",
+            "dataset",
+            "--output-dir",
+            "all_latents",
+            "--max-rollout-frames",
+            "12",
+            "--input-steps",
+            "3",
+            "--random-seed",
+            "41",
+            "--only_last",
+            "--include-teacher-forced",
+            "--precision",
+            "fp32",
+            "--device",
+            "cpu",
+        ]
+    )
+
+    args.handler(args)
+
+    assert calls["checkpoint_path"] == Path("checkpoints/last").resolve()
+    assert calls["effective_config_path"] == Path("effective_config.yaml").resolve()
+    assert calls["dataset_path"] == Path("dataset").resolve()
+    assert calls["output_dir"] == Path("all_latents").resolve()
+    assert calls["max_rollout_frames"] == 12
+    assert calls["input_steps"] == 3
+    assert calls["random_seed"] == 41
+    assert calls["only_last"] is True
+    assert calls["include_teacher_forced"] is True
+    assert calls["precision"] == "fp32"
+    assert calls["device"] == "cpu"
+
+
 def test_unified_cli_inspect_latents_dispatches(monkeypatch) -> None:
     calls = {}
 

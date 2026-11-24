@@ -651,6 +651,203 @@ def _manifest_path(output_path: Path, shard_index: int, num_shards: int) -> Path
     return output_path / f"rollout_manifest_shard{shard_index:03d}of{num_shards:03d}.json"
 
 
+# --------------------------------------------------------------------------------------------
+# Reusable inference on Walrus plumbing (rollout, latent extraction).
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class WellTrajectory:
+    """One trajectory file as Walrus' rollout-validation loader presents it."""
+
+    index: int  # position in the sorted file list
+    path: Path
+    dataset: Any
+    batch: dict[str, Any]
+    seed: int
+
+    @property
+    def input_steps(self) -> int:
+        return int(self.batch["input_fields"].shape[1])
+
+    @property
+    def rollout_frames(self) -> int:
+        return int(self.batch["output_fields"].shape[1])
+
+    @property
+    def trajectory_frames(self) -> int:
+        return int(_inner(self.dataset).n_steps_per_trajectory[0])
+
+    @property
+    def start_step(self) -> int:
+        """Index of the last input frame; output frame ``i`` is timestep ``start_step + 1 + i``."""
+        return self.input_steps - 1
+
+
+def teacher_forced_batch(batch: dict[str, Any], step: int) -> dict[str, Any]:
+    """One-step batch whose inputs are the true frames ``step .. step + input_steps - 1``.
+
+    Built from the trajectory's own batch (inputs followed by the true outputs), with the time
+    grids sliced alike, so ``Trainer.rollout_model`` makes exactly one prediction.
+    """
+    n_in = int(batch["input_fields"].shape[1])
+    n_out = int(batch["output_fields"].shape[1])
+    if not 0 <= step < n_out:
+        raise ValueError(f"teacher-forced step {step} outside 0..{n_out - 1}")
+    full = torch.cat([batch["input_fields"], batch["output_fields"]], dim=1)
+    window = dict(batch)
+    window["input_fields"] = full[:, step : step + n_in]
+    window["output_fields"] = full[:, step + n_in : step + n_in + 1]
+    if "input_time_grid" in batch and "output_time_grid" in batch:
+        times = torch.cat([batch["input_time_grid"], batch["output_time_grid"]], dim=1)
+        window["input_time_grid"] = times[:, step : step + n_in]
+        window["output_time_grid"] = times[:, step + n_in : step + n_in + 1]
+    return window
+
+
+class WellInference:
+    """A loaded model plus the run's Walrus settings, for rollouts on The Well-format files.
+
+    ``trajectory(i)`` loads file ``i`` with Walrus' dataset (field checks included) and
+    ``rollout(batch)`` runs ``walrus.trainer.Trainer.rollout_model``. Forward hooks attached to
+    ``model`` see exactly the activations of a training-faithful rollout.
+    """
+
+    def __init__(self, plan: CleanRolloutPlan, *, device: str = "auto", precision: str = "config") -> None:
+        self.plan = plan
+        torch.set_float32_matmul_precision("high")
+        torch.backends.cudnn.allow_tf32 = True
+        self.device = _device(device)
+        if self.device.type == "cuda":
+            torch.cuda.set_device(self.device)
+        self.model = _load_model(plan, self.device)
+        self.revin = instantiate(plan.cfg.trainer.revin)(None, self.device)
+        self.prediction_type = str(_trainer_setting(plan.cfg, "prediction_type"))
+        self.model_epsilon = float(_trainer_setting(plan.cfg, "epsilon"))
+        self.ensemble_size = int(_trainer_setting(plan.cfg, "validation_one_step_ensemble_size"))
+        if self.ensemble_size < 1:
+            raise ValueError("validation_one_step_ensemble_size must be positive")
+        self.precision = precision
+        self.amp_enabled, self.amp_dtype = _autocast_settings(plan.cfg, precision)
+
+    @classmethod
+    def load(
+        cls,
+        *,
+        checkpoint_path: str | Path,
+        effective_config_path: str | Path,
+        dataset_path: str | Path,
+        num_rollout_steps: int | None = None,
+        device: str = "auto",
+        precision: str = "config",
+    ) -> "WellInference":
+        plan = _prepare_plan(
+            checkpoint_path=checkpoint_path,
+            effective_config_path=effective_config_path,
+            dataset_path=dataset_path,
+            num_rollout_steps=num_rollout_steps,
+            output_path=None,
+        )
+        _print_plan(plan)
+        return cls(plan, device=device, precision=precision)
+
+    def settings(self) -> dict[str, Any]:
+        """Settings for a manifest / metadata record."""
+        plan = self.plan
+        return {
+            "checkpoint": checkpoint_fingerprint(plan.checkpoint_path),
+            "weights_loaded_strict": True,
+            "effective_config_sha256": sha256_file(plan.effective_config_path),
+            "variable_field_names": list(plan.variable_field_names),
+            "constant_field_names": list(plan.constant_field_names),
+            "configured_constants_not_loaded": _unloaded_constants(plan.first_dataset, plan.constant_field_names),
+            "training_constants_checked_against": (
+                str(plan.training_reference) if plan.training_constants is not None else None
+            ),
+            "training_constants": plan.training_constants,
+            "field_to_index_map": dict(plan.field_to_index_map),
+            "model_states": max(plan.field_to_index_map.values()) + 1,
+            "prediction_type": self.prediction_type,
+            "revin": str(plan.cfg.trainer.revin.get("_target_")),
+            "epsilon": self.model_epsilon,
+            "ensemble_size": self.ensemble_size,
+            "precision": self.precision,
+            "amp_enabled": self.amp_enabled,
+            "amp_dtype": str(self.amp_dtype).replace("torch.", "") if self.amp_enabled else None,
+            "config_amp": {
+                "enable_amp": bool(_trainer_setting(plan.cfg, "enable_amp")),
+                "amp_type": str(_trainer_setting(plan.cfg, "amp_type")),
+            },
+            "tf32": True,
+            "seed_rule": "trajectory_seed(base_seed, file name) = (base_seed + crc32(name)) % 2**31",
+            "data_loader": "walrus.data.multidataset.MixedWellDataset (rollout-validation construction)",
+            "rollout_loop": "walrus.trainer.Trainer.rollout_model(train=False)",
+        }
+
+    def trajectory(self, index: int, *, base_seed: int = 0) -> WellTrajectory:
+        plan = self.plan
+        path = plan.files[index]
+        dataset = (
+            plan.first_dataset
+            if index == 0
+            else _build_dataset(
+                cfg=plan.cfg,
+                dataset_id=plan.dataset_id,
+                hdf5_path=path,
+                num_rollout_steps=plan.num_rollout_steps,
+            )
+        )
+        _validate_field_contract(dataset, plan.variable_field_names, plan.constant_field_names)
+        _check_against_training(dataset, plan.training_constants, trajectory=path)
+        return WellTrajectory(
+            index=index,
+            path=path,
+            dataset=dataset,
+            batch=_sample_batch(dataset),
+            seed=trajectory_seed(base_seed, path.name),
+        )
+
+    def rollout(
+        self, batch: dict[str, Any], *, max_steps: int | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``Trainer.rollout_model`` on ``batch``; returns Walrus-shaped (padded) pred/ref."""
+        if max_steps is None:
+            max_steps = _UNCAPPED_STEPS if self.plan.num_rollout_steps is None else self.plan.num_rollout_steps
+        with torch.inference_mode(), torch.autocast(
+            device_type=self.device.type, enabled=self.amp_enabled, dtype=self.amp_dtype
+        ):
+            return _rollout_batch(
+                model=self.model,
+                batch=batch,
+                device=self.device,
+                prediction_type=self.prediction_type,
+                max_rollout_steps=max_steps,
+                revin=self.revin,
+                model_epsilon=self.model_epsilon,
+                ensemble_size=self.ensemble_size,
+                amp_dtype=self.amp_dtype,
+            )
+
+    def unpad(self, tensor: torch.Tensor, trajectory: WellTrajectory) -> torch.Tensor:
+        """Drop Walrus' padded channels and singleton axes: ``(B, T, *spatial, variable fields)``."""
+        return _remove_walrus_padding(
+            tensor,
+            padded_field_mask=trajectory.batch["padded_field_mask"],
+            original_spatial_dims=int(_inner(trajectory.dataset).original_metadata.n_spatial_dims),
+        )
+
+    def seed(self, trajectory: WellTrajectory) -> None:
+        _seed_everything(trajectory.seed)
+
+
+def is_well_format(path: str | Path) -> bool:
+    """True for The Well-format HDF5 files (a ``t0_fields`` group)."""
+    import h5py
+
+    with h5py.File(path, "r") as handle:
+        return "t0_fields" in handle
+
+
 def run_well_rollout(
     *,
     checkpoint_path: str | Path,
@@ -714,27 +911,16 @@ def run_well_rollout(
             f"{list(plan.variable_field_names)}"
         )
     plan.output_path.mkdir(parents=True, exist_ok=True)
-    torch.set_float32_matmul_precision("high")
-    torch.backends.cudnn.allow_tf32 = True
-    resolved_device = _device(device)
-    if resolved_device.type == "cuda":
-        torch.cuda.set_device(resolved_device)
-
-    _log(f"loading checkpoint on {resolved_device}")
+    _log(f"loading checkpoint on {device}")
     model_start = time.monotonic()
-    model = _load_model(plan, resolved_device)
+    engine = WellInference(plan, device=device, precision=precision)
     _log(f"model loaded in {time.monotonic() - model_start:.3f}s")
-    revin_factory = instantiate(plan.cfg.trainer.revin)
-    revin = revin_factory(None, resolved_device)
-    prediction_type = str(_trainer_setting(plan.cfg, "prediction_type"))
-    model_epsilon = float(_trainer_setting(plan.cfg, "epsilon"))
-    ensemble_size = int(_trainer_setting(plan.cfg, "validation_one_step_ensemble_size"))
-    if ensemble_size < 1:
-        raise ValueError("validation_one_step_ensemble_size must be positive")
-    amp_enabled, amp_dtype = _autocast_settings(plan.cfg, precision)
-    _log(f"precision={precision}: autocast {'on, ' + str(amp_dtype).replace('torch.', '') if amp_enabled else 'off (fp32 with TF32 matmuls)'}")
+    _log(
+        f"precision={precision}: autocast "
+        + ("on, " + str(engine.amp_dtype).replace("torch.", "") if engine.amp_enabled else "off (fp32 with TF32 matmuls)")
+    )
     checkpoint_label = _checkpoint_label(plan.checkpoint_path)
-    max_steps = _UNCAPPED_STEPS if plan.num_rollout_steps is None else plan.num_rollout_steps
+    settings = engine.settings()
 
     manifest_path = _manifest_path(plan.output_path, shard_index, num_shards)
     manifest: dict[str, Any] = {
@@ -742,38 +928,15 @@ def run_well_rollout(
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "checkpoint_path": str(plan.checkpoint_path),
         "checkpoint_label": checkpoint_label,
-        "checkpoint": checkpoint_fingerprint(plan.checkpoint_path),
-        "weights_loaded_strict": True,
         "effective_config_path": str(plan.effective_config_path),
-        "effective_config_sha256": sha256_file(plan.effective_config_path),
         "dataset_path": str(plan.dataset_path),
         "num_trajectories_total": len(plan.files),
         "shard_index": shard_index,
         "num_shards": num_shards,
         "num_rollout_steps": plan.num_rollout_steps,
         "input_steps": int(_inner(plan.first_dataset).n_steps_input),
-        "variable_field_names": list(plan.variable_field_names),
-        "constant_field_names": list(plan.constant_field_names),
-        "configured_constants_not_loaded": _unloaded_constants(plan.first_dataset, plan.constant_field_names),
-        "training_constants_checked_against": (
-            str(plan.training_reference) if plan.training_constants is not None else None
-        ),
-        "training_constants": plan.training_constants,
-        "model_states": max(plan.field_to_index_map.values()) + 1,
-        "prediction_type": prediction_type,
-        "revin": str(plan.cfg.trainer.revin.get("_target_")),
-        "epsilon": model_epsilon,
-        "ensemble_size": ensemble_size,
-        "precision": precision,
-        "amp_enabled": amp_enabled,
-        "amp_dtype": str(amp_dtype).replace("torch.", "") if amp_enabled else None,
-        "config_amp": {
-            "enable_amp": bool(_trainer_setting(plan.cfg, "enable_amp")),
-            "amp_type": str(_trainer_setting(plan.cfg, "amp_type")),
-        },
-        "tf32": True,
+        **settings,
         "base_seed": int(seed),
-        "seed_rule": "trajectory_seed(base_seed, file name) = (base_seed + crc32(name)) % 2**31",
         "environment": _environment_info(),
         "samples": [],
     }
@@ -805,46 +968,15 @@ def run_well_rollout(
             continue
 
         sample_start = time.monotonic()
-        dataset = (
-            plan.first_dataset
-            if hdf5_path == plan.files[0]
-            else _build_dataset(
-                cfg=plan.cfg,
-                dataset_id=plan.dataset_id,
-                hdf5_path=hdf5_path,
-                num_rollout_steps=plan.num_rollout_steps,
-            )
+        trajectory = engine.trajectory(sample_index, base_seed=seed)
+        _log(
+            f"sample {sample_index} ({hdf5_path.name}): {trajectory.rollout_frames} rollout frames, "
+            f"seed {trajectory.seed}"
         )
-        _validate_field_contract(dataset, plan.variable_field_names, plan.constant_field_names)
-        _check_against_training(dataset, plan.training_constants, trajectory=hdf5_path)
-        batch = _sample_batch(dataset)
-        rollout_frames = int(batch["output_fields"].shape[1])
-        _log(f"sample {sample_index} ({hdf5_path.name}): {rollout_frames} rollout frames, seed {sample_seed}")
-        _seed_everything(sample_seed)
-        with torch.inference_mode(), torch.autocast(
-            device_type=resolved_device.type,
-            enabled=amp_enabled,
-            dtype=amp_dtype,
-        ):
-            y_pred, y_ref = _rollout_batch(
-                model=model,
-                batch=batch,
-                device=resolved_device,
-                prediction_type=prediction_type,
-                max_rollout_steps=max_steps,
-                revin=revin,
-                model_epsilon=model_epsilon,
-                ensemble_size=ensemble_size,
-                amp_dtype=amp_dtype,
-            )
-        padded_field_mask = batch["padded_field_mask"]
-        original_spatial_dims = int(_inner(dataset).original_metadata.n_spatial_dims)
-        y_pred = _remove_walrus_padding(
-            y_pred, padded_field_mask=padded_field_mask, original_spatial_dims=original_spatial_dims
-        )
-        y_ref = _remove_walrus_padding(
-            y_ref, padded_field_mask=padded_field_mask, original_spatial_dims=original_spatial_dims
-        )
+        engine.seed(trajectory)
+        y_pred, y_ref = engine.rollout(trajectory.batch)
+        y_pred = engine.unpad(y_pred, trajectory)
+        y_ref = engine.unpad(y_ref, trajectory)
         if y_pred.shape != y_ref.shape:
             raise RuntimeError(
                 f"Prediction/reference shapes differ: {tuple(y_pred.shape)} != {tuple(y_ref.shape)}"
@@ -866,7 +998,7 @@ def run_well_rollout(
         record.update(
             {
                 "status": "done",
-                "trajectory_frames": int(_inner(dataset).n_steps_per_trajectory[0]),
+                "trajectory_frames": trajectory.trajectory_frames,
                 "rollout_steps": int(y_pred.shape[1]),
                 "seconds": round(time.monotonic() - sample_start, 3),
             }
@@ -874,7 +1006,7 @@ def run_well_rollout(
         manifest["samples"].append(record)
         write_manifest()
         _log(f"sample {sample_index} complete in {record['seconds']:.3f}s: {ypred_path.name}")
-        del batch, y_pred, y_ref, dataset
+        del trajectory, y_pred, y_ref
 
     _log(f"well rollout complete: {len(artifacts)} sample(s) in {time.monotonic() - total_start:.3f}s")
     write_manifest()

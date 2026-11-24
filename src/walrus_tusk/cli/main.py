@@ -22,6 +22,7 @@ from walrus_tusk.core.checkpoints import merge_checkpoint
 from walrus_tusk.core.clean_rollout import clean_rollout
 from walrus_tusk.core.well_rollout import run_well_rollout
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
+from walrus_tusk.core.extract_all_latents import extract_all_latents
 from walrus_tusk.core.latent_extraction import extract_latents
 from walrus_tusk.core.predictor import export_model_bundle
 from walrus_tusk.core.rollout_runner import _resolve_rollout_paths, rollout
@@ -223,8 +224,73 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Overwrite --output-path instead of resuming an existing partial file.",
     )
+    latents_parser.add_argument(
+        "--seed", type=int, default=0,
+        help="Base seed; each trajectory is seeded from it and its file name (The Well-format data).",
+    )
+    latents_parser.add_argument(
+        "--precision", choices=["config", "fp32", "bf16", "fp16"], default="config",
+        help=(
+            "Autocast for The Well-format data: 'config' follows the run's trainer.amp_type; "
+            "'fp32' disables autocast (TF32 matmuls)."
+        ),
+    )
     latents_parser.set_defaults(resume=True)
     latents_parser.set_defaults(handler=_handle_extract_latents)
+
+    all_latents_parser = subparsers.add_parser(
+        "extract-all-latents",
+        help=(
+            "Extract unpooled temporal- and spatial-mixing activations from every processor "
+            "block (one HDF5 file per trajectory)"
+        ),
+    )
+    all_latents_parser.add_argument(
+        "--checkpoint-path", "--checkpoint_path", dest="checkpoint_path", required=True
+    )
+    all_latents_parser.add_argument(
+        "--effective-config-path", "--effective_config_path", dest="effective_config_path", required=True
+    )
+    all_latents_parser.add_argument(
+        "--dataset-path", "--dataset_path", dest="dataset_path", required=True
+    )
+    all_latents_parser.add_argument(
+        "--output-dir", "--output_dir", "--output-path", "--output_path", dest="output_dir", required=True,
+        help="Output directory for per-trajectory files, or an exact .h5 path for one trajectory.",
+    )
+    all_latents_parser.add_argument(
+        "--max-rollout-frames", "--max_rollout_frames", dest="max_rollout_frames", type=int, default=None,
+        help="Optional cap on autoregressive future frames per trajectory.",
+    )
+    all_latents_parser.add_argument(
+        "--input-steps", "--input_steps", dest="input_steps", type=int, default=None
+    )
+    all_latents_parser.add_argument("--device", default="auto")
+    all_latents_parser.add_argument(
+        "--layout-path", "--layout_path", dest="layout_path", default=None,
+        help="HDF5 layout for custom (non-Well) files; The Well-format data needs none.",
+    )
+    all_latents_parser.add_argument(
+        "--random-seed", "--random_seed", "--seed", dest="random_seed", type=int, default=0,
+        help="Base seed for deterministic per-trajectory inference seeds.",
+    )
+    all_latents_parser.add_argument(
+        "--only-last", "--only_last", dest="only_last", action="store_true",
+        help="Store only the final causal time position (singleton time axis kept).",
+    )
+    all_latents_parser.add_argument(
+        "--include-teacher-forced", "--include_teacher_forced", dest="include_teacher_forced",
+        action="store_true",
+        help="Also store activations from ground-truth sliding context windows (teacher_forced group).",
+    )
+    all_latents_parser.add_argument(
+        "--precision", choices=["config", "fp32", "bf16", "fp16"], default="config",
+        help=(
+            "Autocast for The Well-format data: 'config' follows the run's trainer.amp_type; "
+            "'fp32' disables autocast (TF32 matmuls)."
+        ),
+    )
+    all_latents_parser.set_defaults(handler=_handle_extract_all_latents)
 
     inspect_latents_parser = subparsers.add_parser(
         "inspect-latents",
@@ -527,8 +593,31 @@ def _handle_extract_latents(args: argparse.Namespace) -> None:
         save_every_trajectories=args.save_every_trajectories,
         resume=args.resume,
         log=_log,
+        seed=args.seed,
+        precision=args.precision,
     )
     print("Latent extraction complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_extract_all_latents(args: argparse.Namespace) -> None:
+    result = extract_all_latents(
+        checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
+        effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
+        dataset_path=Path(args.dataset_path).expanduser().resolve(),
+        output_dir=Path(args.output_dir).expanduser().resolve(),
+        max_rollout_frames=args.max_rollout_frames,
+        input_steps=args.input_steps,
+        device=args.device,
+        layout_path=Path(args.layout_path).expanduser().resolve() if args.layout_path is not None else None,
+        random_seed=args.random_seed,
+        only_last=args.only_last,
+        include_teacher_forced=args.include_teacher_forced,
+        log=_log,
+        precision=args.precision,
+    )
+    print("Full processor activation extraction complete")
     for key, value in result.items():
         print(f"{key}: {value}")
 

@@ -17,9 +17,8 @@ from walrus_tusk.core.clean_rollout import (
     _configured_field_names,
     _input_steps_from_predictor,
     _prediction_horizon,
-    _select_grouped_well_sample,
-    _uses_grouped_well_layout,
     discover_trajectory_files,
+    well_format_without_layout_error,
 )
 from walrus_tusk.core.dataset_selector import DatasetSelector, PredictionSample
 from walrus_tusk.core.predictor import WalrusPredictor
@@ -167,13 +166,12 @@ def _load_sample(
     constant_field_names: tuple[str, ...],
     layout_path: Path | None,
 ) -> PredictionSample:
-    if layout_path is None and _uses_grouped_well_layout(trajectory_path):
-        return _select_grouped_well_sample(
-            trajectory_path,
-            input_steps=input_steps,
-            variable_field_names=variable_field_names,
-            constant_field_names=constant_field_names,
-        )
+    if layout_path is None:
+        from walrus_tusk.core.well_rollout import is_well_format
+
+        if is_well_format(trajectory_path):
+            # The Well-format data is read by Walrus' own dataset (walrus_tusk.core.well_latents).
+            raise well_format_without_layout_error(trajectory_path)
 
     selector = DatasetSelector.from_hdf5(trajectory_path, layout=layout_path)
     sample_count = selector.sample_count()
@@ -629,8 +627,40 @@ def extract_latents(
     save_every_trajectories: int = 5,
     resume: bool = True,
     log: Callable[[str], None] | None = None,
+    seed: int = 0,
+    precision: str = "config",
 ) -> dict[str, Any]:
-    """Extract spatial-mean pooled processor latents for validation trajectories."""
+    """Extract spatial-mean pooled processor latents for validation trajectories.
+
+    The Well-format data (no ``layout_path``) goes through Walrus' own dataset and rollout loop
+    (``walrus_tusk.core.well_latents.extract_latents_well``; ``seed`` and ``precision`` apply
+    there). Custom HDF5 layouts use the generic ``DatasetSelector`` reader below.
+    """
+    if layout_path is None:
+        from walrus_tusk.core.well_rollout import is_well_format
+
+        well_files = discover_trajectory_files(dataset_path)
+        if well_files and is_well_format(well_files[0]):
+            from walrus_tusk.core.well_latents import extract_latents_well
+
+            return extract_latents_well(
+                checkpoint_path=checkpoint_path,
+                effective_config_path=effective_config_path,
+                dataset_path=dataset_path,
+                output_path=output_path,
+                config_id=config_id,
+                num_rollout_steps=num_rollout_steps,
+                input_steps=input_steps,
+                device=device,
+                max_trajectories=max_trajectories,
+                custom_metrics=custom_metrics,
+                include_teacher_forced=include_teacher_forced,
+                save_every_trajectories=save_every_trajectories,
+                resume=resume,
+                seed=seed,
+                precision=precision,
+                log=log,
+            )
 
     started_at = perf_counter()
     log_fn = log or _default_log

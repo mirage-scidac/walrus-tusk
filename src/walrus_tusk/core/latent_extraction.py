@@ -470,6 +470,35 @@ def _load_existing_metadata(payload: Any) -> dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
+# Inference settings that change the latents; a resume must not mix them within one file.
+RESUME_ROLLOUT_SETTINGS = ("precision", "amp_enabled", "amp_dtype", "checkpoint")
+
+
+def _rollout_settings_mismatches(
+    existing: Mapping[str, Any],
+    expected: Mapping[str, Any],
+) -> list[str]:
+    """Keys ``rollout_settings.<k>`` whose values differ between an existing output and this run."""
+
+    old = existing.get("rollout_settings")
+    if not isinstance(old, Mapping):
+        return []
+    new = expected.get("rollout_settings")
+    new = new if isinstance(new, Mapping) else {}
+    return [
+        f"rollout_settings.{key}"
+        for key in RESUME_ROLLOUT_SETTINGS
+        if key in old and old.get(key) != new.get(key)
+    ]
+
+
+def _lookup(metadata: Mapping[str, Any], dotted_key: str) -> Any:
+    value: Any = metadata
+    for part in dotted_key.split("."):
+        value = value.get(part) if isinstance(value, Mapping) else None
+    return value
+
+
 def _validate_resume_metadata(
     existing: Mapping[str, Any],
     expected: Mapping[str, Any],
@@ -489,15 +518,18 @@ def _validate_resume_metadata(
         "constant_field_names",
         "custom_metrics",
         "include_teacher_forced",
+        "num_rollout_steps",
+        "base_seed",
     )
     mismatches = [
         key
         for key in checks
         if key in existing and existing[key] != expected.get(key)
     ]
+    mismatches += _rollout_settings_mismatches(existing, expected)
     if mismatches:
         details = ", ".join(
-            f"{key}: existing={existing.get(key)!r}, current={expected.get(key)!r}"
+            f"{key}: existing={_lookup(existing, key)!r}, current={_lookup(expected, key)!r}"
             for key in mismatches
         )
         raise ValueError(

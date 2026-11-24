@@ -31,7 +31,7 @@ from walrus_tusk.core.clean_rollout import (
     _prediction_horizon,
     discover_trajectory_files,
 )
-from walrus_tusk.core.latent_extraction import _load_sample, _stack_reference_fields
+from walrus_tusk.core.latent_extraction import RESUME_ROLLOUT_SETTINGS, _load_sample, _stack_reference_fields
 from walrus_tusk.core.predictor import WalrusPredictor
 
 
@@ -121,6 +121,18 @@ def _initialize_or_validate_file(handle: Any, metadata: Mapping[str, Any]) -> No
                 mismatches.append(
                     f"{key}: existing={existing!r}, current={expected!r}"
                 )
+        if "rollout_settings" in metadata and "rollout_settings" in handle.attrs:
+            old_settings = handle.attrs["rollout_settings"]
+            if isinstance(old_settings, bytes):
+                old_settings = old_settings.decode("utf-8")
+            old_settings = json.loads(old_settings)
+            new_settings = metadata["rollout_settings"] or {}
+            for key in RESUME_ROLLOUT_SETTINGS:
+                if key in old_settings and old_settings.get(key) != new_settings.get(key):
+                    mismatches.append(
+                        f"rollout_settings.{key}: existing={old_settings.get(key)!r}, "
+                        f"current={new_settings.get(key)!r}"
+                    )
         if mismatches:
             raise ValueError(
                 "Cannot resume full latent extraction because output metadata differs: "

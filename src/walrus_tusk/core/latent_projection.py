@@ -114,6 +114,28 @@ def load_latent_embedding(path: str | Path) -> LatentEmbeddingTable:
     )
 
 
+def require_distinct_config_ids(tables: Iterable[LatentEmbeddingTable]) -> None:
+    """Refuse inputs that share a config_id.
+
+    Plots group, colour, label and name outputs by config_id, so two files with the same id (e.g.
+    extractions of different models that all defaulted to the checkpoint name ``step_270``) would be
+    merged into one series or overwrite each other's panels without any error.
+    """
+
+    seen: dict[str, str] = {}
+    duplicates: list[str] = []
+    for table in tables:
+        if table.config_id in seen:
+            duplicates.append(f"{table.config_id!r} ({seen[table.config_id]} and {table.path})")
+        else:
+            seen[table.config_id] = str(table.path)
+    if duplicates:
+        raise ValueError(
+            "Latent files must have distinct config_ids; duplicated: " + "; ".join(duplicates)
+            + ". Extract each model with its own --config-id."
+        )
+
+
 def _filter_embedding_kind(
     table: LatentEmbeddingTable,
     embedding_kind: str | None,
@@ -943,7 +965,8 @@ def _plot_manuscript_grid_figure(
         ncols=ncols,
         figsize=(4.2 * ncols + 1.4, 12.0),
         sharex="col",
-        sharey="all",
+        # Each column (model) has its own PCA basis, so axes are shared within a column only.
+        sharey="col",
         squeeze=False,
         constrained_layout=True,
     )
@@ -1105,6 +1128,14 @@ def plot_latent_projection(
     ]
     if not all_tables:
         raise ValueError("At least one embeddings file is required.")
+    require_distinct_config_ids(all_tables)
+    if event is not None and not tables_have_event_column(all_tables, event):
+        missing = [str(table.path) for table in all_tables if event.column not in table.columns]
+        raise ValueError(
+            f"Event column {event.column!r} (from the event spec) is missing in: {', '.join(missing)}. "
+            "Without it every point would be marked pre-event. Extract with the custom metric that "
+            "writes it, or drop the event spec."
+        )
     highlight_ids = (
         None
         if highlight_trajectory is None
@@ -1295,11 +1326,8 @@ def plot_latent_projection(
         "projection_fit_kind": projection_fit_kind,
         "resolved_projection_fit_kinds": resolved_fit_kinds,
         "event": event.to_dict() if event is not None else None,
-        "event_status": (
-            "rendered"
-            if render_event_plot
-            else ("not_requested" if event is None else "skipped_missing_event_column")
-        ),
+        # a requested event with a missing column raises above
+        "event_status": "rendered" if render_event_plot else "not_requested",
         "max_trajectory_length": max_trajectory_length,
         "descr": descr,
         "highlight_trajectory_ids": highlight_ids,

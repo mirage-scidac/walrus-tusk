@@ -138,6 +138,11 @@ def extract_latents_well(
         )
     checkpoint_label = wr._checkpoint_label(plan.checkpoint_path)
     resolved_config_id = config_id or checkpoint_label
+    if not config_id:
+        log_fn(
+            f"WARNING: no --config-id; labelling this model {resolved_config_id!r} (the checkpoint name). "
+            "Plots of several models need distinct ids: pass --config-id."
+        )
     files = list(plan.files[:max_trajectories] if max_trajectories else plan.files)
     resolved_output_path = (
         Path(output_path).expanduser().resolve()

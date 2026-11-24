@@ -353,3 +353,35 @@ def test_teacher_forced_samples_require_reference_fields() -> None:
                 steps=1,
             )
         )
+
+
+def _block_metadata(precision: str = "fp32") -> dict:
+    return {
+        "format": "walrus_tusk_full_processor_activations_hdf5",
+        "format_version": 3,
+        "checkpoint_path": "/ckpt/step_270",
+        "effective_config_path": "/run/effective_config.yaml",
+        "trajectory_path": "/data/sample_0000001_ext.hdf5",
+        "input_steps": 8,
+        "processor_blocks": 40,
+        "capture_stages": ["temporal", "spatial"],
+        "temporal_selection": "last_causal_keepdim",
+        "rollout_mode": "autoregressive",
+        "base_random_seed": 0,
+        "trajectory_random_seed": 1,
+        "rollout_settings": {"precision": precision, "amp_enabled": precision != "fp32",
+                             "amp_dtype": None, "checkpoint": {"kind": "dcp"}},
+    }
+
+
+def test_per_block_resume_rejects_changed_precision(tmp_path: Path) -> None:
+    # A file started in bf16 must not be completed (and relabelled) by an fp32 run.
+    import h5py
+
+    from walrus_tusk.core.extract_all_latents import _initialize_or_validate_file
+
+    with h5py.File(tmp_path / "a.h5", "w") as handle:
+        _initialize_or_validate_file(handle, _block_metadata("config"))
+        _initialize_or_validate_file(handle, _block_metadata("config"))  # same settings: fine
+        with pytest.raises(ValueError, match=r"rollout_settings\.precision"):
+            _initialize_or_validate_file(handle, _block_metadata("fp32"))

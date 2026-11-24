@@ -213,3 +213,57 @@ def test_extract_latents_resumes_existing_output(tmp_path: Path) -> None:
         metadata = str(payload["metadata_json"])
         assert '"completed_trajectories": 2' in metadata
         assert '"is_partial": false' in metadata
+
+
+def _resume_metadata(**overrides):
+    metadata = {
+        "format": "walrus_tusk_latent_embeddings_npz",
+        "config_id": "damage",
+        "num_rollout_steps": 100,
+        "base_seed": 0,
+        "rollout_settings": {
+            "precision": "fp32",
+            "amp_enabled": False,
+            "amp_dtype": None,
+            "checkpoint": {"kind": "dcp", "dcp_metadata_sha256": "abc", "shard_bytes": 1},
+        },
+    }
+    metadata.update(overrides)
+    return metadata
+
+
+def test_resume_accepts_identical_settings() -> None:
+    from walrus_tusk.core.latent_extraction import _validate_resume_metadata
+
+    _validate_resume_metadata(_resume_metadata(), _resume_metadata())
+
+
+@pytest.mark.parametrize(
+    ("override", "key"),
+    [
+        ({"num_rollout_steps": None}, "num_rollout_steps"),
+        ({"base_seed": 1}, "base_seed"),
+        (
+            {"rollout_settings": {**_resume_metadata()["rollout_settings"], "precision": "config", "amp_enabled": True}},
+            "rollout_settings.precision",
+        ),
+        (
+            {"rollout_settings": {**_resume_metadata()["rollout_settings"],
+                                  "checkpoint": {"kind": "dcp", "dcp_metadata_sha256": "other", "shard_bytes": 1}}},
+            "rollout_settings.checkpoint",
+        ),
+    ],
+)
+def test_resume_rejects_changed_inference_settings(override, key) -> None:
+    # Resuming into a file written with another cap / seed / precision / checkpoint would mix rows.
+    from walrus_tusk.core.latent_extraction import _validate_resume_metadata
+
+    with pytest.raises(ValueError, match=key.replace(".", r"\.")):
+        _validate_resume_metadata(_resume_metadata(), _resume_metadata(**override))
+
+
+def test_resume_ignores_settings_absent_from_older_files() -> None:
+    from walrus_tusk.core.latent_extraction import _validate_resume_metadata
+
+    old = {"format": "walrus_tusk_latent_embeddings_npz", "config_id": "damage"}
+    _validate_resume_metadata(old, _resume_metadata())

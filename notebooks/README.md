@@ -13,5 +13,8 @@ The demo files in `demo_data/` use the damage field from the publicly released
 material fracturing dataset
 ([Scientific Data paper](https://doi.org/10.1038/s41597-025-06412-8);
 [Hugging Face dataset](https://huggingface.co/datasets/smartFRACs/material_fracturing)).
-The remaining fields were derived from it with the code in this repository.
+The source data are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: one trajectory
+(128 x 128, 16 and 40 time steps) was extracted and converted to The Well HDF5 format, and the
+remaining fields were derived from the damage field with the code in this repository.
 Please cite the original paper if you use this data.

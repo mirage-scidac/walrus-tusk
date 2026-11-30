@@ -2,6 +2,7 @@
 
 <div align="center">
     <img src="assets/walrus-tusk_cartoon.jpeg" alt="Walrus schematic" width="600">
+    <br><sub>Image generated with Google Gemini.</sub>
 </div>
 
 `walrus-tusk` is a domain-agnostic helper/adapter package that bridges researcher-friendly experiment YAML and Walrus training/runtime configuration.

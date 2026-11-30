@@ -130,7 +130,7 @@ def test_unified_cli_extract_latents_can_exclude_teacher_forced(monkeypatch) -> 
 
 
 def test_unified_cli_extract_all_latents_dispatches(monkeypatch) -> None:
-    """From Lohith Kanduku's uncommitted walrus-tusk test (2026-10), plus --precision."""
+    """Adapted from a test by Lohith Kanduku, plus --precision."""
     calls = {}
 
     def fake_extract_all_latents(**kwargs):

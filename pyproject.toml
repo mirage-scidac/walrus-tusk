@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "walrus-tusk"
-version = "0.1.0"
-description = ""
+version = "0.2.1"
+description = "Experiment configs, fine-tuning, rollout and latent-analysis tools for the Walrus foundation model"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [

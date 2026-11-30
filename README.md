@@ -16,7 +16,8 @@ It provides:
 The package is intentionally domain-agnostic — domain-specific data conversion, schemas, and task losses should live in separate packages that depend on `walrus-tusk`.
 
 ## Citing
-A manuscript describing `walrus-tusk` is in preparation; citation details will be added here once the preprint is available.
+A manuscript describing `walrus-tusk` is in preparation; citation details will be added here and in
+[CITATION.cff](CITATION.cff) once the preprint is available.
 
 ## Installation
 
@@ -79,6 +80,8 @@ Walrus configuration in `src/walrus_tusk/core/configs/base/` is adapted from
 Polymathic AI).
 
 ## Acknowledgements
+We thank Lohith Saradhi Kandukuri, Youssef Shoukry and Dangli Cao for their contributions.
+
 The authors of this work are supported by the U.S. Department of Energy, Office of Science, Office of Advanced Scientific Computing Research and Office of Basic Energy Sciences, Scientific Discovery through Advanced Computing (SciDAC) program under the MIRAGE project, award DE-SCL0000066.
 
 This research used resources of the National Energy Research Scientific Computing Center (NERSC), a Department of Energy User Facility using NERSC award BES-ERCAP0035465.

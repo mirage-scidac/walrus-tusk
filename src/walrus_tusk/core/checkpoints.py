@@ -191,9 +191,7 @@ def merge_checkpoint(
     Writes ``<output>.json`` next to the file with the source, epoch, weight count and sha256;
     load the result with ``load_model_weights`` (strict) to check it against a model.
 
-    Adapted from Youssef Shoukry's ``coalesce_checkpoint.py`` (weight-delta analysis), which
-    instead built the model from the config (sizing it from ``field_index_map_override``, which
-    can be one slot short of Walrus' field map) and loaded the shards non-strictly.
+    Adapted from Youssef Shoukry's ``coalesce_checkpoint.py`` (weight-delta analysis).
     """
     source, kind = resolve_checkpoint(checkpoint_path)
     if kind == "merged":

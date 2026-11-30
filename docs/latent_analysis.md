@@ -73,12 +73,8 @@ checks apply (variable fields, constants against the config and the training spl
 trajectory is seeded from `--seed` and its file name, and `--precision` selects autocast
 (`config`, `fp32`, `bf16`, `fp16`). `<field>_mean` columns for constants cover the constants
 the loader provides, which are the ones the model received. The metadata records
-`engine` and the rollout settings; an output written by the earlier reader is not resumed.
-
-walrus-tusk's earlier reader for these files was retired on 2026-11-23: it fed constants that
-Walrus never loads (for example HDF5 root attributes), did not pad 2D vector fields, and took
-field slots from `field_index_map_override`, so its latents did not match training. Custom
-(non-Well) layouts still use the generic `DatasetSelector` reader with `--layout-path`.
+`engine` and the rollout settings. Custom (non-Well) layouts use the generic
+`DatasetSelector` reader with `--layout-path`.
 
 ## Per-block activations
 
@@ -101,8 +97,8 @@ walrus-tusk extract-all-latents \
 
 The Well-format data takes the same Walrus path as `extract-latents` (files have
 `format_version` 3 and an `engine` attribute; `constant_field_names` lists the constants the
-model received). The output directory must not be inside the dataset directory. Written by
-Lohith Kanduku; added to walrus-tusk and ported to the Walrus path on 2026-11-23.
+model received). The output directory must not be inside the dataset directory. Originally
+written by Lohith Kanduku.
 
 ## Inspecting columns
 

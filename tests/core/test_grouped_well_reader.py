@@ -34,7 +34,7 @@ def test_well_format_is_detected(tmp_path: Path) -> None:
 
 
 def test_generic_rollout_refuses_well_format_without_layout(tmp_path: Path) -> None:
-    """The Well-format data goes through Walrus' own dataset (well_rollout), never the retired reader."""
+    """The Well-format data goes through Walrus' own dataset (well_rollout), never the generic reader."""
     path = tmp_path / "sample.hdf5"
     _write_grouped(path)
     config = tmp_path / "effective_config.yaml"

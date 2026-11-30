@@ -124,10 +124,8 @@ def _configured_field_names(
 def well_format_without_layout_error(path: Path) -> ValueError:
     """The Well-format files are read only through Walrus' own dataset class.
 
-    walrus-tusk's earlier reader for them (``_select_grouped_well_sample``, retired 2026-11-23)
-    did not match training: it fed config-listed constants that Walrus never loads (e.g. HDF5
-    root attributes), skipped Walrus' padding of 2D vector fields to 3 components, and took
-    field slots from ``field_index_map_override`` instead of Walrus' field map.
+    That way constants, the padding of 2D vector fields to 3 components and the field slots
+    are exactly those Walrus used in training.
     """
     return ValueError(
         f"{path} is The Well-format data. It is rolled out with Walrus' own dataset and rollout "

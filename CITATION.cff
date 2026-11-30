@@ -1,0 +1,28 @@
+# TODO (when the manuscript is on arXiv): add ORCIDs, affiliations, date-released, the Zenodo DOI and
+# preferred-citation (the arXiv preprint); update repository-code to the mirage organization URL.
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "walrus-tusk"
+abstract: "Experiment configs, fine-tuning, rollout and latent-analysis tools for the Walrus foundation model."
+type: software
+version: "0.2.1"
+license: MIT
+authors:
+  - family-names: Jasperson
+    given-names: Benjamin
+    # orcid: "https://orcid.org/XXXX-XXXX-XXXX-XXXX"
+    # affiliation: "University of Southern California"
+  - family-names: Tan
+    given-names: Kira
+  - family-names: Garikipati
+    given-names: Krishna
+# repository-code: "https://github.com/<mirage-org>/walrus-tusk"
+# doi: "10.5281/zenodo.XXXXXXX"
+# date-released: "2026-MM-DD"
+# preferred-citation:
+#   type: article
+#   title: "..."
+#   authors: [...]
+#   identifiers:
+#     - type: other
+#       value: "arXiv:XXXX.XXXXX"

@@ -1,11 +1,8 @@
 """Unpooled temporal- and spatial-mixing activations of every processor block, per rollout step.
 
-Written by Lohith Kanduku (``lkanduku/walrus-tusk``, uncommitted, last modified 2026-10-12;
-it produced the manuscript's ``teacher_also_sample_0000001.h5`` files). Copied into walrus-tusk
-on 2026-11-23 and ported: The Well-format data (no ``layout_path``) now goes through Walrus' own
-dataset and rollout loop (``walrus_tusk.core.well_rollout.WellInference``) instead of the
-retired walrus-tusk reader, which fed constants and field slots that did not match training.
-The HDF5 layout (``frames/timestep_*/processor/block_*/{temporal,spatial}``, optional
+Originally written by Lohith Kanduku. The Well-format data (no ``layout_path``) goes through
+Walrus' own dataset and rollout loop (``walrus_tusk.core.well_rollout.WellInference``), so the
+model inputs match training. The HDF5 layout (``frames/timestep_*/processor/block_*/{temporal,spatial}``, optional
 ``teacher_forced/frames``) is unchanged; Walrus-engine files have ``format_version`` 3 and an
 ``engine`` attribute. Custom HDF5 layouts keep the generic ``WalrusPredictor`` path.
 """

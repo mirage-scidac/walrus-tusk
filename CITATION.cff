@@ -1,5 +1,5 @@
 # TODO (when the manuscript is on arXiv): add ORCIDs, affiliations, date-released, the Zenodo DOI and
-# preferred-citation (the arXiv preprint); update repository-code to the mirage organization URL.
+# preferred-citation (the arXiv preprint).
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "walrus-tusk"
@@ -16,7 +16,7 @@ authors:
     given-names: Kira
   - family-names: Garikipati
     given-names: Krishna
-# repository-code: "https://github.com/<mirage-org>/walrus-tusk"
+repository-code: "https://github.com/mirage-scidac/walrus-tusk"
 # doi: "10.5281/zenodo.XXXXXXX"
 # date-released: "2026-MM-DD"
 # preferred-citation:

@@ -1,8 +1,8 @@
 # Setup
 The easiest way to run these demonstrations is to use Google Colab.
 - Go to [Google Colab](https://colab.research.google.com/). 
-- A popup should appear to "Open notebook". 
-- Select the main repo (mechanochem-courses/walrus-tusk). 
+- A popup should appear to "Open notebook". Choose "GitHub".
+- Enter the repository `mirage-scidac/walrus-tusk`.
 - Under path, click 'Open "<name>.ipynb" in new tab', where <name> is the notebook name
 - A new tab should open with this notebook. Click "Shift + Enter" to run each cell.
 

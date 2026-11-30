@@ -293,18 +293,41 @@ def test_plot_latent_projection_without_event_skips_event_plot(tmp_path: Path) -
     assert "latent_pca_crack_init.pdf" not in output_names
 
 
-def test_plot_latent_projection_reports_missing_event_column(tmp_path: Path) -> None:
+def test_plot_latent_projection_rejects_missing_event_column(tmp_path: Path) -> None:
+    # An event spec whose column is absent would otherwise mark every point pre-event silently.
+    embeddings = tmp_path / "embeddings.npz"
+    _write_embeddings(embeddings, config_id="demo")
+
+    with pytest.raises(ValueError, match="Event column 'delta_d_max'.*missing"):
+        plot_latent_projection(
+            embedding_files=[embeddings],
+            output_dir=tmp_path / "plots",
+            include_umap=False,
+            event=CRACK_EVENT,
+        )
+
+
+def test_plot_latent_projection_without_event_spec_has_no_event_status(tmp_path: Path) -> None:
     embeddings = tmp_path / "embeddings.npz"
     _write_embeddings(embeddings, config_id="demo")
 
     result = plot_latent_projection(
-        embedding_files=[embeddings],
-        output_dir=tmp_path / "plots",
-        include_umap=False,
-        event=CRACK_EVENT,
+        embedding_files=[embeddings], output_dir=tmp_path / "plots", include_umap=False,
     )
 
-    assert result["event_status"] == "skipped_missing_event_column"
+    assert result["event_status"] == "not_requested"
+
+
+def test_plot_latent_projection_rejects_duplicate_config_ids(tmp_path: Path) -> None:
+    # e.g. three models extracted without --config-id all default to the checkpoint name
+    first, second = tmp_path / "first.npz", tmp_path / "second.npz"
+    _write_embeddings(first, config_id="step_270")
+    _write_embeddings(second, config_id="step_270", offset=1.0)
+
+    with pytest.raises(ValueError, match="distinct config_ids.*'step_270'"):
+        plot_latent_projection(
+            embedding_files=[first, second], output_dir=tmp_path / "plots", include_umap=False,
+        )
 
 
 def test_plot_latent_projection_rejects_unknown_physical_column(tmp_path: Path) -> None:

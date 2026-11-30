@@ -64,6 +64,19 @@ def _write_teacher_drift_embeddings(
     )
 
 
+def test_plot_latent_teacher_drift_rejects_duplicate_config_ids(tmp_path: Path) -> None:
+    # Same config_id would merge both models into one curve and one legend entry.
+    first = tmp_path / "M_d.npz"
+    second = tmp_path / "M_du.npz"
+    _write_teacher_drift_embeddings(first, config_id="step_270")
+    _write_teacher_drift_embeddings(second, config_id="step_270", scale=2.0)
+
+    with pytest.raises(ValueError, match="distinct config_ids"):
+        plot_latent_teacher_drift(
+            embedding_files=[first, second], output_dir=tmp_path / "plots", event=CRACK_EVENT,
+        )
+
+
 def test_plot_latent_teacher_drift_renders_outputs(tmp_path: Path) -> None:
     first = tmp_path / "M_d.npz"
     second = tmp_path / "M_du.npz"

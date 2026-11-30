@@ -12,6 +12,7 @@ from walrus_tusk.core.latent_projection import (
     PAIRED_LATENT_DISTANCE_COLUMN,
     LatentEmbeddingTable,
     load_latent_embedding,
+    require_distinct_config_ids,
 )
 
 
@@ -471,6 +472,7 @@ def plot_latent_teacher_drift(
     window_start = default_window_start if window_start is None else window_start
     window_end = default_window_end if window_end is None else window_end
     tables = [load_latent_embedding(path) for path in embedding_files]
+    require_distinct_config_ids(tables)
     if not tables:
         raise ValueError("At least one embeddings file is required.")
     labels = dict(labels or {})

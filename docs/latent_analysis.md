@@ -61,6 +61,49 @@ field, `<field>_mean` for constant fields, and `<field>_mae`, `<field>_rmse`, an
 records provenance: the walrus-tusk and Walrus versions and git commits used for
 extraction.
 
+### The Well-format data: same inputs as training
+
+For The Well-format files (a `t0_fields` group; no `--layout-path`), extraction runs
+the same training-faithful rollout as `clean_rollout`: each trajectory is loaded with
+Walrus' `MixedWellDataset` (built as Walrus' rollout-validation datasets), and the rollout
+is Walrus' own `Trainer.rollout_model`, so fields, constants, field-embedding slots (including
+Walrus' zero padding of 2D vector fields to three components) and normalization match
+training. Teacher-forced rows repeat each step from the true preceding frames. The same
+checks apply (variable fields, constants against the config and the training split), each
+trajectory is seeded from `--seed` and its file name, and `--precision` selects autocast
+(`config`, `fp32`, `bf16`, `fp16`). `<field>_mean` columns for constants cover the constants
+the loader provides, which are the ones the model received. The metadata records
+`engine` and the rollout settings; an output written by the earlier reader is not resumed.
+
+walrus-tusk's earlier reader for these files was retired on 2026-11-23: it fed constants that
+Walrus never loads (for example HDF5 root attributes), did not pad 2D vector fields, and took
+field slots from `field_index_map_override`, so its latents did not match training. Custom
+(non-Well) layouts still use the generic `DatasetSelector` reader with `--layout-path`.
+
+## Per-block activations
+
+`extract-all-latents` stores the unpooled output of the temporal (`time_mixing`) and spatial
+(`space_mixing`) stage of every processor block, at every rollout step, in one HDF5 file per
+trajectory (`frames/timestep_<t>/processor/block_<i>/{temporal,spatial}`); with
+`--include-teacher-forced` it also stores the teacher-forced activations under
+`teacher_forced/frames`. Files are large (tens of GB for a 1k-step 128x128 trajectory);
+`--only-last` keeps only the last context time position, and `--max-rollout-frames` caps the
+rollout. Activations keep the inference dtype, so use `--precision fp32` for bf16-trained runs.
+
+```bash
+walrus-tusk extract-all-latents \
+  --checkpoint-path /path/to/run/checkpoints/step_<number> \
+  --effective-config-path /path/to/run/effective_config.yaml \
+  --dataset-path /path/to/valid/sample_0000001.hdf5 \
+  --output-dir /path/to/activations \
+  --include-teacher-forced --precision fp32 --device cuda
+```
+
+The Well-format data takes the same Walrus path as `extract-latents` (files have
+`format_version` 3 and an `engine` attribute; `constant_field_names` lists the constants the
+model received). The output directory must not be inside the dataset directory. Written by
+Lohith Kanduku; added to walrus-tusk and ported to the Walrus path on 2026-11-23.
+
 ## Inspecting columns
 
 List available plottable/probe columns before choosing a color or target:

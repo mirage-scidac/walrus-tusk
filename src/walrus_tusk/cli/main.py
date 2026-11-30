@@ -18,8 +18,11 @@ from walrus_tusk.cli.plot_rollout_fields import run_plot_rollout_fields
 from walrus_tusk.cli.render_config import render_config
 from walrus_tusk.cli.run_rollout import _log, _visualization_config
 from walrus_tusk.core.artifacts import find_manifest
+from walrus_tusk.core.checkpoints import merge_checkpoint
 from walrus_tusk.core.clean_rollout import clean_rollout
+from walrus_tusk.core.well_rollout import run_well_rollout
 from walrus_tusk.core.dump_discovery import _latest_prediction_dump, _matching_reference_dump
+from walrus_tusk.core.extract_all_latents import extract_all_latents
 from walrus_tusk.core.latent_extraction import extract_latents
 from walrus_tusk.core.predictor import export_model_bundle
 from walrus_tusk.core.rollout_runner import _resolve_rollout_paths, rollout
@@ -62,6 +65,12 @@ def build_parser() -> argparse.ArgumentParser:
     clean_rollout_parser = subparsers.add_parser(
         "clean_rollout",
         help="Run direct checkpoint inference without the Walrus train loop",
+        description=(
+            "Autoregressive rollout of a trained checkpoint over one trajectory or a directory. "
+            "The Well-format data (no --layout-path) is loaded with Walrus' training dataset "
+            "class, so fields, constants and embedding slots match training; autocast follows "
+            "trainer.amp_type. Custom HDF5 layouts (--layout-path) use the generic reader."
+        ),
     )
     clean_rollout_parser.add_argument(
         "--checkpoint-path", "--checkpoint_path", dest="checkpoint_path", required=True
@@ -81,7 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--num_rollout_steps",
         dest="num_rollout_steps",
         type=int,
-        default=100,
+        default=None,
+        help="Cap on rollout steps per trajectory (default: roll out to the trajectory end).",
     )
     clean_rollout_parser.add_argument(
         "--input-steps", "--input_steps", dest="input_steps", type=int, default=None
@@ -99,6 +109,35 @@ def build_parser() -> argparse.ArgumentParser:
         dest="visualization_field",
         default=None,
         help="Predicted field to render. Defaults to the first variable field.",
+    )
+    clean_rollout_parser.add_argument(
+        "--video", action="store_true",
+        help="Render an MP4 comparison per trajectory (always on for --layout-path).",
+    )
+    clean_rollout_parser.add_argument(
+        "--seed", type=int, default=0,
+        help="Base seed; each trajectory is seeded from it and its file name (Well data).",
+    )
+    clean_rollout_parser.add_argument(
+        "--shard-index", type=int, default=0,
+        help="This process's shard (trajectories with index %% num-shards == shard-index).",
+    )
+    clean_rollout_parser.add_argument("--num-shards", type=int, default=1)
+    clean_rollout_parser.add_argument(
+        "--skip-existing", action="store_true",
+        help="Skip trajectories whose ypred/yref files already exist (resume).",
+    )
+    clean_rollout_parser.add_argument(
+        "--precision", choices=["config", "fp32", "bf16", "fp16"], default="config",
+        help=(
+            "Autocast for Well data: 'config' follows the run's trainer.enable_amp/amp_type "
+            "(as trained); 'fp32' disables autocast (TF32 matmuls), much faster on A100 for "
+            "bf16-trained Walrus checkpoints."
+        ),
+    )
+    clean_rollout_parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Validate paths, config and field layout without loading the model (Well data).",
     )
     clean_rollout_parser.set_defaults(handler=_handle_clean_rollout)
 
@@ -185,8 +224,73 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Overwrite --output-path instead of resuming an existing partial file.",
     )
+    latents_parser.add_argument(
+        "--seed", type=int, default=0,
+        help="Base seed; each trajectory is seeded from it and its file name (The Well-format data).",
+    )
+    latents_parser.add_argument(
+        "--precision", choices=["config", "fp32", "bf16", "fp16"], default="config",
+        help=(
+            "Autocast for The Well-format data: 'config' follows the run's trainer.amp_type; "
+            "'fp32' disables autocast (TF32 matmuls)."
+        ),
+    )
     latents_parser.set_defaults(resume=True)
     latents_parser.set_defaults(handler=_handle_extract_latents)
+
+    all_latents_parser = subparsers.add_parser(
+        "extract-all-latents",
+        help=(
+            "Extract unpooled temporal- and spatial-mixing activations from every processor "
+            "block (one HDF5 file per trajectory)"
+        ),
+    )
+    all_latents_parser.add_argument(
+        "--checkpoint-path", "--checkpoint_path", dest="checkpoint_path", required=True
+    )
+    all_latents_parser.add_argument(
+        "--effective-config-path", "--effective_config_path", dest="effective_config_path", required=True
+    )
+    all_latents_parser.add_argument(
+        "--dataset-path", "--dataset_path", dest="dataset_path", required=True
+    )
+    all_latents_parser.add_argument(
+        "--output-dir", "--output_dir", "--output-path", "--output_path", dest="output_dir", required=True,
+        help="Output directory for per-trajectory files, or an exact .h5 path for one trajectory.",
+    )
+    all_latents_parser.add_argument(
+        "--max-rollout-frames", "--max_rollout_frames", dest="max_rollout_frames", type=int, default=None,
+        help="Optional cap on autoregressive future frames per trajectory.",
+    )
+    all_latents_parser.add_argument(
+        "--input-steps", "--input_steps", dest="input_steps", type=int, default=None
+    )
+    all_latents_parser.add_argument("--device", default="auto")
+    all_latents_parser.add_argument(
+        "--layout-path", "--layout_path", dest="layout_path", default=None,
+        help="HDF5 layout for custom (non-Well) files; The Well-format data needs none.",
+    )
+    all_latents_parser.add_argument(
+        "--random-seed", "--random_seed", "--seed", dest="random_seed", type=int, default=0,
+        help="Base seed for deterministic per-trajectory inference seeds.",
+    )
+    all_latents_parser.add_argument(
+        "--only-last", "--only_last", dest="only_last", action="store_true",
+        help="Store only the final causal time position (singleton time axis kept).",
+    )
+    all_latents_parser.add_argument(
+        "--include-teacher-forced", "--include_teacher_forced", dest="include_teacher_forced",
+        action="store_true",
+        help="Also store activations from ground-truth sliding context windows (teacher_forced group).",
+    )
+    all_latents_parser.add_argument(
+        "--precision", choices=["config", "fp32", "bf16", "fp16"], default="config",
+        help=(
+            "Autocast for The Well-format data: 'config' follows the run's trainer.amp_type; "
+            "'fp32' disables autocast (TF32 matmuls)."
+        ),
+    )
+    all_latents_parser.set_defaults(handler=_handle_extract_all_latents)
 
     inspect_latents_parser = subparsers.add_parser(
         "inspect-latents",
@@ -225,6 +329,21 @@ def build_parser() -> argparse.ArgumentParser:
     video_parser.add_argument("--fps", type=float, default=3.0)
     video_parser.add_argument("--speed", type=float, default=1.0)
     video_parser.set_defaults(handler=_handle_render_rollout_video)
+
+    merge_parser = subparsers.add_parser(
+        "merge-checkpoint",
+        help="Merge a Walrus checkpoint (DCP shards or full_checkpoint.pt) into one .pt file",
+        description=(
+            "Copy a checkpoint's model weights, as stored, into a single .pt file "
+            "({'app': {'model': ...}}); optimizer state is dropped. DCP shards are read strictly. "
+            "Writes <output>.json with the source, epoch, weight count and sha256. The result "
+            "loads (strictly) wherever a checkpoint path is accepted, e.g. clean_rollout."
+        ),
+    )
+    merge_parser.add_argument("--checkpoint-path", required=True, help="Checkpoint directory (e.g. .../checkpoints/step_280)")
+    merge_parser.add_argument("--output", required=True, help="Output .pt file")
+    merge_parser.add_argument("--overwrite", action="store_true")
+    merge_parser.set_defaults(handler=_handle_merge_checkpoint)
 
     export_parser = subparsers.add_parser("export-model", help="Export a portable model bundle")
     export_parser.add_argument("--checkpoint-path", required=True)
@@ -393,11 +512,42 @@ def _handle_rollout(args: argparse.Namespace) -> None:
 
 
 def _handle_clean_rollout(args: argparse.Namespace) -> None:
+    if args.layout_path is None:
+        if args.input_steps is not None:
+            raise SystemExit(
+                "--input-steps applies only with --layout-path; Well data uses the effective "
+                "config's n_steps_input"
+            )
+        result = run_well_rollout(
+            checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
+            effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
+            dataset_path=Path(args.dataset_path).expanduser().resolve(),
+            num_rollout_steps=args.num_rollout_steps,
+            output_path=(
+                Path(args.output_path).expanduser().resolve() if args.output_path is not None else None
+            ),
+            device=args.device,
+            seed=args.seed,
+            shard_index=args.shard_index,
+            num_shards=args.num_shards,
+            skip_existing=args.skip_existing,
+            generate_visualization=args.video,
+            visualization_field=args.visualization_field,
+            dry_run=args.dry_run,
+            precision=args.precision,
+        )
+        print("Clean rollout dry-run complete" if args.dry_run else "Clean rollout complete")
+        print(f"output_path: {result['output_path']}")
+        if not args.dry_run:
+            print(f"manifest: {result['manifest_path']}")
+        return
+    if args.dry_run or args.num_shards != 1 or args.skip_existing or args.precision != "config":
+        raise SystemExit("--dry-run, --num-shards, --skip-existing and --precision require Well-format data")
     result = clean_rollout(
         checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
         effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
         dataset_path=Path(args.dataset_path).expanduser().resolve(),
-        num_rollout_steps=args.num_rollout_steps,
+        num_rollout_steps=args.num_rollout_steps if args.num_rollout_steps is not None else 10**9,
         input_steps=args.input_steps,
         output_path=(
             Path(args.output_path).expanduser().resolve()
@@ -443,8 +593,31 @@ def _handle_extract_latents(args: argparse.Namespace) -> None:
         save_every_trajectories=args.save_every_trajectories,
         resume=args.resume,
         log=_log,
+        seed=args.seed,
+        precision=args.precision,
     )
     print("Latent extraction complete")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+
+
+def _handle_extract_all_latents(args: argparse.Namespace) -> None:
+    result = extract_all_latents(
+        checkpoint_path=Path(args.checkpoint_path).expanduser().resolve(),
+        effective_config_path=Path(args.effective_config_path).expanduser().resolve(),
+        dataset_path=Path(args.dataset_path).expanduser().resolve(),
+        output_dir=Path(args.output_dir).expanduser().resolve(),
+        max_rollout_frames=args.max_rollout_frames,
+        input_steps=args.input_steps,
+        device=args.device,
+        layout_path=Path(args.layout_path).expanduser().resolve() if args.layout_path is not None else None,
+        random_seed=args.random_seed,
+        only_last=args.only_last,
+        include_teacher_forced=args.include_teacher_forced,
+        log=_log,
+        precision=args.precision,
+    )
+    print("Full processor activation extraction complete")
     for key, value in result.items():
         print(f"{key}: {value}")
 
@@ -525,6 +698,13 @@ def _handle_render_rollout_video(args: argparse.Namespace) -> None:
     print(f"rollout_video_path: {rendered}")
     if args.image_output_dir:
         print(f"rollout_image_dir: {Path(args.image_output_dir)}")
+
+
+def _handle_merge_checkpoint(args: argparse.Namespace) -> None:
+    info = merge_checkpoint(args.checkpoint_path, args.output, overwrite=args.overwrite)
+    print("Checkpoint merged")
+    for key in ("source_checkpoint", "source_kind", "epoch", "num_weights", "num_parameters", "output", "sha256"):
+        print(f"{key}: {info[key]}")
 
 
 def _handle_export_model(args: argparse.Namespace) -> None:

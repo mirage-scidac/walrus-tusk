@@ -121,153 +121,19 @@ def _configured_field_names(
     return tuple(str(name) for name in names)
 
 
-_VECTOR_COMPONENT_INDEX = {"x": 0, "y": 1, "z": 2}
+def well_format_without_layout_error(path: Path) -> ValueError:
+    """The Well-format files are read only through Walrus' own dataset class.
 
-
-def _vector_component(name: str) -> tuple[str, int] | None:
-    """Split a ``<base>_<x|y|z>`` field name into (base, component index)."""
-
-    base, sep, axis = name.rpartition("_")
-    if not sep or not base or axis not in _VECTOR_COMPONENT_INDEX:
-        return None
-    return base, _VECTOR_COMPONENT_INDEX[axis]
-
-
-def _select_grouped_well_sample(
-    path: Path,
-    *,
-    input_steps: int,
-    variable_field_names: tuple[str, ...],
-    constant_field_names: tuple[str, ...],
-) -> PredictionSample:
-    """Read configured fields from a grouped Well HDF5 file."""
-
-    try:
-        import h5py  # type: ignore
-    except ModuleNotFoundError as exc:
-        raise RuntimeError("h5py is required for HDF5 rollout inference") from exc
-
-    if not variable_field_names:
-        raise ValueError("Effective config must define at least one variable field")
-
-    with h5py.File(path, "r") as handle:
-        variable_arrays: dict[str, np.ndarray] = {}
-        missing_variables: list[str] = []
-        for name in variable_field_names:
-            scalar_path = f"t0_fields/{name}"
-            if scalar_path in handle:
-                variable_arrays[name] = np.asarray(
-                    handle[scalar_path],
-                    dtype=np.float32,
-                )
-                continue
-            split = _vector_component(name)
-            if split is not None and f"t1_fields/{split[0]}" in handle:
-                base, component = split
-                vector = np.asarray(handle[f"t1_fields/{base}"], dtype=np.float32)
-                if vector.ndim != 5 or vector.shape[-1] <= component:
-                    raise ValueError(
-                        f"Expected /t1_fields/{base} shape (1, time, x, y, components) "
-                        f"with at least {component + 1} components for {name!r}, got "
-                        f"{vector.shape} in {path}"
-                    )
-                variable_arrays[name] = vector[..., component]
-                continue
-            missing_variables.append(name)
-
-        missing_constants = [
-            name for name in constant_field_names if name not in handle.attrs
-        ]
-        if missing_variables or missing_constants:
-            available_t0 = list(handle.get("t0_fields", {}).keys())
-            available_t1 = list(handle.get("t1_fields", {}).keys())
-            raise ValueError(
-                f"Grouped HDF5 file {path} is missing configured fields. "
-                f"Missing variables: {missing_variables}; missing constants: "
-                f"{missing_constants}; available t0 fields: {available_t0}; "
-                f"available t1 fields: {available_t1}; root attributes: "
-                f"{list(handle.attrs.keys())}"
-            )
-        constant_values = {
-            name: np.asarray(handle.attrs[name]) for name in constant_field_names
-        }
-        dataset_name = str(handle.attrs.get("dataset_name", path.stem))
-
-    expected_shape = next(iter(variable_arrays.values())).shape
-    if len(expected_shape) != 4:
-        raise ValueError(
-            f"Expected variable field shape (1, time, x, y), got {expected_shape} "
-            f"for {variable_field_names[0]} in {path}"
-        )
-    mismatched_shapes = {
-        name: values.shape
-        for name, values in variable_arrays.items()
-        if values.shape != expected_shape
-    }
-    if mismatched_shapes:
-        raise ValueError(
-            f"Variable fields in {path} do not share shape {expected_shape}: "
-            f"{mismatched_shapes}"
-        )
-    if expected_shape[0] != 1:
-        raise ValueError(
-            f"Expected exactly one trajectory in {path}, found {expected_shape[0]}"
-        )
-
-    trajectory_steps = int(expected_shape[1])
-    if trajectory_steps <= input_steps:
-        raise ValueError(
-            f"Trajectory {path} has {trajectory_steps} frames, which does not leave "
-            f"a future frame after input_steps={input_steps}"
-        )
-
-    fields = np.stack(
-        [variable_arrays[name] for name in variable_field_names],
-        axis=-1,
-    )
-    references = {
-        name: fields[:, input_steps:, ..., channel]
-        for channel, name in enumerate(variable_field_names)
-    }
-    spatial_resolution = tuple(int(value) for value in expected_shape[2:])
-    constants = None
-    if constant_field_names:
-        constant_arrays: list[np.ndarray] = []
-        for name in constant_field_names:
-            value = constant_values[name]
-            if value.ndim != 0:
-                raise ValueError(
-                    f"Expected root attribute {name!r} to be scalar in {path}, "
-                    f"got shape {value.shape}"
-                )
-            constant_arrays.append(
-                np.full(
-                    (1, *spatial_resolution),
-                    value.item(),
-                    dtype=np.float32,
-                )
-            )
-        constants = np.stack(constant_arrays, axis=-1)
-    metadata = FieldDatasetMetadata(
-        dataset_name=dataset_name,
-        n_spatial_dims=2,
-        field_names={0: list(variable_field_names)},
-        constant_field_names={0: list(constant_field_names)},
-        scalar_names=[],
-        constant_scalar_names=[],
-        boundary_condition_types=["OPEN", "OPEN"],
-        spatial_resolution=spatial_resolution,
-    )
-    return PredictionSample(
-        input_fields=fields[:, :input_steps],
-        n_steps=trajectory_steps - input_steps,
-        variable_field_names=variable_field_names,
-        constant_field_names=constant_field_names,
-        constant_fields=constants,
-        reference_fields=references,
-        metadata=metadata,
-        sample_index=0,
-        start_step=input_steps - 1,
+    walrus-tusk's earlier reader for them (``_select_grouped_well_sample``, retired 2026-11-23)
+    did not match training: it fed config-listed constants that Walrus never loads (e.g. HDF5
+    root attributes), skipped Walrus' padding of 2D vector fields to 3 components, and took
+    field slots from ``field_index_map_override`` instead of Walrus' field map.
+    """
+    return ValueError(
+        f"{path} is The Well-format data. It is rolled out with Walrus' own dataset and rollout "
+        "loop: CLI `walrus-tusk clean_rollout` / `extract-latents` / `extract-all-latents` "
+        "without --layout-path, or walrus_tusk.core.well_rollout.run_well_rollout. "
+        "Pass --layout-path only for custom (non-Well) HDF5 layouts."
     )
 
 
@@ -338,6 +204,8 @@ def clean_rollout(
     resolved_layout_path = (
         Path(layout_path).expanduser().resolve() if layout_path is not None else None
     )
+    if resolved_layout_path is None and trajectory_files and _uses_grouped_well_layout(trajectory_files[0]):
+        raise well_format_without_layout_error(trajectory_files[0])
     if resolved_layout_path is not None and not resolved_layout_path.is_file():
         raise FileNotFoundError(f"HDF5 layout does not exist: {resolved_layout_path}")
 
@@ -396,12 +264,7 @@ def clean_rollout(
         )
         data_loading_started_at = perf_counter()
         if resolved_layout_path is None and _uses_grouped_well_layout(trajectory_path):
-            sample = _select_grouped_well_sample(
-                trajectory_path,
-                input_steps=resolved_input_steps,
-                variable_field_names=variable_field_names,
-                constant_field_names=constant_field_names,
-            )
+            raise well_format_without_layout_error(trajectory_path)
         else:
             selector = DatasetSelector.from_hdf5(
                 trajectory_path,

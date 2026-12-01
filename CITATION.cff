@@ -10,10 +10,14 @@ license: MIT
 authors:
   - family-names: Jasperson
     given-names: Benjamin
-    # orcid: "https://orcid.org/XXXX-XXXX-XXXX-XXXX"
-    # affiliation: "University of Southern California"
   - family-names: Tan
     given-names: Kira
+  - family-names: Kandukuri
+    given-names: Lohith Saradhi
+  - family-names: Shoukry
+    given-names: Youssef
+  - family-names: Cao
+    given-names: Dangli
   - family-names: Garikipati
     given-names: Krishna
 repository-code: "https://github.com/mirage-scidac/walrus-tusk"

@@ -11,7 +11,10 @@ license-files = ["LICENSE"]
 authors = [
     {name = "Benjamin Jasperson"},
     {name = "Kira Tan"},
-    {name = "Krishna Garikipati"},    
+    {name = "Lohith Saradhi Kandukuri"},
+    {name = "Youssef Shoukry"},
+    {name = "Dangli Cao"},
+    {name = "Krishna Garikipati"},
 ]
 dependencies = [
     "omegaconf",
